@@ -85,6 +85,24 @@ destination only after the complete artifact is available. The default prefix is
 Each command resolves, fetches, and verifies the package graph before invoking the matching
 compiler operation. Compiler output and diagnostic codes pass through unchanged.
 
+## Packages
+
+Foundation Build exposes the package commands owned by the active compiler:
+
+```sh
+./build/foundation package init path/to/project example.project
+./build/foundation package resolve path/to/project
+./build/foundation package fetch path/to/project
+./build/foundation package verify path/to/project
+./build/foundation package inspect path/to/project
+./build/foundation package prune path/to/project
+./build/foundation package export path/to/project -o build/package --format rust
+```
+
+Arguments pass to `foundationc package` without a second manifest parser. Use `--compiler path`
+to select a compiler explicitly. Build, check, test, and install already resolve, fetch, and verify
+before operating on a project.
+
 ## License
 
 Foundation Build is distributed under either the [MIT License](LICENSE-MIT) or the

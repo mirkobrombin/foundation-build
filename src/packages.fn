@@ -1,0 +1,90 @@
+package foundation.build
+
+import std.process
+import std.text
+
+fn packageCompiler(args [String]) Result<String, failure> {
+    var compiler = "foundationc"
+    var compilerSeen = false
+    var index usize = 1
+    while index < len(args) {
+        const value = argument(args, index)
+        if value != "--compiler" {
+            index += 1
+            continue
+        }
+        if compilerSeen || index + 1 >= len(args) {
+            return .Err(failure {
+                kind = .InvalidArguments
+                message = "package accepts one --compiler path"
+            })
+        }
+        const selected = argument(args, index + 1)
+        if text.IsEmpty(selected) {
+            return .Err(failure {
+                kind = .InvalidArguments
+                message = "package accepts one --compiler path"
+            })
+        }
+        compiler = selected
+        compilerSeen = true
+        index += 2
+    }
+    .Ok(compiler)
+}
+
+fn addPackageArguments(
+    &command process.Command,
+    args [String]
+) Result<void, failure> {
+    command.AddArgument("package") else error {
+        discard error
+        return failureResult<void>(.InvalidArguments, "could not prepare package command")
+    }
+    var index usize = 1
+    while index < len(args) {
+        const value = argument(args, index)
+        if value == "--compiler" {
+            index += 2
+            continue
+        }
+        command.AddArgument(value) else error {
+            discard error
+            return failureResult<void>(.InvalidArguments, "could not prepare package command")
+        }
+        index += 1
+    }
+    .Ok
+}
+
+fn executePackage(args [String]) Result<i32, failure> {
+    if len(args) < 2 {
+        return .Err(failure {
+            kind = .InvalidArguments
+            message = "package requires a subcommand"
+        })
+    }
+    const compiler = packageCompiler(args) else error {
+        return .Err(error)
+    }
+    const opened = process.Open(compiler, $process.DefaultOptions()) else error {
+        discard error
+        return .Err(failure {
+            kind = .CompilerUnavailable
+            message = "could not start compiler: " + compiler
+        })
+    }
+    var command = opened
+    addPackageArguments(&command, args) else error {
+        return .Err(error)
+    }
+    const output = command.Capture() else error {
+        discard error
+        return .Err(failure {
+            kind = .CompilerUnavailable
+            message = "package command could not run"
+        })
+    }
+    writeProcessOutput(output)
+    .Ok(output.ExitCode)
+}

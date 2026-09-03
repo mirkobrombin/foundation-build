@@ -9,6 +9,7 @@ fn usage() String {
         "  foundation check [project] [--compiler path] [--jobs count]\n" +
         "  foundation install [project] [--name executable] [--prefix path] " +
         "[--jobs count]\n" +
+        "  foundation package <command> [arguments] [--compiler path]\n" +
         "  foundation test [project] [--backend llvm|c] [--compiler path] " +
         "[--jobs count]\n"
 }
@@ -81,6 +82,14 @@ fn execute(options options) Result<String, failure> {
 }
 
 fn main(args [String]) i32 {
+    if len(args) > 0 && args[0] == "package" {
+        const status = executePackage(args) else error {
+            printFailure(error)
+            discard io.WriteStderrText(usage())
+            return 2
+        }
+        return status
+    }
     const parsed = parseOptions(args) else error {
         printFailure(error)
         discard io.WriteStderrText(usage())

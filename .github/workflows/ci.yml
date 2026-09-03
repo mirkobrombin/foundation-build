@@ -67,6 +67,13 @@ jobs:
           test "$(build/foundation build examples/hello -o build/hello \
             --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc" | tail -n 1)" \
             = "cached build/hello"
+          build/foundation package inspect examples/hello \
+            --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc"
+          build/foundation package init "$RUNNER_TEMP/foundation-package" \
+            foundation.build.generated \
+            --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc"
+          grep -Fx "name foundation.build.generated" \
+            "$RUNNER_TEMP/foundation-package/foundation.package"
 
       - name: Verify workspace and installation
         working-directory: source

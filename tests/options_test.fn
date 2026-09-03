@@ -80,6 +80,54 @@ test "jobs must be positive" {
     }
 }
 
+test "package commands default to the active compiler" {
+    const compiler = packageCompiler(["package", "inspect", "."]) else error {
+        fail(error.message)
+    }
+    expect(compiler == "foundationc")
+}
+
+test "package commands accept one compiler override" {
+    const compiler = packageCompiler([
+            "package",
+            "inspect",
+            ".",
+            "--compiler",
+            "/sdk/foundationc"
+        ]) else error {
+        fail(error.message)
+    }
+    expect(compiler == "/sdk/foundationc")
+}
+
+test "package commands reject duplicate compiler overrides" {
+    match packageCompiler([
+            "package",
+            "inspect",
+            ".",
+            "--compiler",
+            "first",
+            "--compiler",
+            "second"
+        ]) {
+        Ok(value): {
+            discard value
+            fail("expected invalid arguments")
+        }
+        Err(error): expect(error.message == "package accepts one --compiler path")
+    }
+}
+
+test "package commands reject an empty compiler override" {
+    match packageCompiler(["package", "inspect", ".", "--compiler", ""]) {
+        Ok(value): {
+            discard value
+            fail("expected invalid arguments")
+        }
+        Err(error): expect(error.message == "package accepts one --compiler path")
+    }
+}
+
 test "unknown options are rejected" {
     match parseOptions(["build", "--unknown"]) {
         Ok(value): {

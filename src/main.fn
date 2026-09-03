@@ -10,6 +10,8 @@ fn usage() String {
         "  foundation install [project] [--name executable] [--prefix path] " +
         "[--jobs count]\n" +
         "  foundation package <command> [arguments] [--compiler path]\n" +
+        "  foundation registry <publish|search|versions|info|documentation|download> " +
+        "[arguments]\n" +
         "  foundation test [project] [--backend llvm|c] [--compiler path] " +
         "[--jobs count]\n"
 }
@@ -82,6 +84,14 @@ fn execute(options options) Result<String, failure> {
 }
 
 fn main(args [String]) i32 {
+    if len(args) > 0 && args[0] == "registry" {
+        const result = executeRegistry(args) else error {
+            printFailure(error)
+            return 1
+        }
+        discard io.WriteStdoutText(result + "\n")
+        return 0
+    }
     if len(args) > 0 && args[0] == "package" {
         const status = executePackage(args) else error {
             printFailure(error)

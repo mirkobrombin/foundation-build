@@ -1,0 +1,302 @@
+package foundation.build
+
+import std.env
+import std.text
+
+enum registryCommand {
+    Publish
+    Search
+    Versions
+    Info
+    Documentation
+    Download
+}
+
+struct registryOptions {
+    command registryCommand
+    project String
+    query String
+    name String
+    version String
+    output String
+    registry String
+    compiler String
+    description String
+    repository String
+    license String
+}
+
+fn environmentValue(name String, fallback String) Result<String, failure> {
+    const selected = env.Get(name) else error {
+        discard error
+        return failureResult<String>(
+            .RegistryUnavailable,
+            "could not read " + name
+        )
+    }
+    match selected {
+        None: .Ok(text.Copy(fallback))
+        Some(value): .Ok(value)
+    }
+}
+
+fn publicationToken() Result<String, failure> {
+    const token = environmentValue("FOUNDATION_REGISTRY_TOKEN", "") else error {
+        return .Err(error)
+    }
+    if text.IsEmpty(token) {
+        return failureResult<String>(
+            .InvalidArguments,
+            "FOUNDATION_REGISTRY_TOKEN is required for publication"
+        )
+    }
+    .Ok(token)
+}
+
+fn registryCommandFor(value String) Option<registryCommand> {
+    if value == "publish" return .Some(.Publish)
+    if value == "search" return .Some(.Search)
+    if value == "versions" return .Some(.Versions)
+    if value == "info" return .Some(.Info)
+    if value == "documentation" return .Some(.Documentation)
+    if value == "download" return .Some(.Download)
+    .None
+}
+
+fn defaultRegistryOptions(command registryCommand) Result<own registryOptions, failure> {
+    const registry = environmentValue(
+        "FOUNDATION_REGISTRY_URL",
+        "http://127.0.0.1:8080"
+    ) else error {
+        return .Err(error)
+    }
+    .Ok(own registryOptions {
+        command = command
+        project = "."
+        query = ""
+        name = ""
+        version = ""
+        output = ""
+        registry = registry
+        compiler = "foundationc"
+        description = ""
+        repository = ""
+        license = "MIT OR Apache-2.0"
+    })
+}
+
+fn registryOptionValue(
+    args [String],
+    index usize,
+    name String
+) Result<String, failure> {
+    if index + 1 >= len(args) {
+        return failureResult<String>(
+            .InvalidArguments,
+            name + " requires a value"
+        )
+    }
+    const value = argument(args, index + 1)
+    if text.IsEmpty(value) {
+        return failureResult<String>(
+            .InvalidArguments,
+            name + " requires a value"
+        )
+    }
+    .Ok(value)
+}
+
+fn applyRegistryOption(
+    &result registryOptions,
+    name String,
+    value String
+) bool {
+    if name == "--registry" {
+        result.registry = text.Copy(value)
+        return true
+    }
+    if name == "--compiler" {
+        result.compiler = text.Copy(value)
+        return true
+    }
+    if name == "--description" {
+        result.description = text.Copy(value)
+        return true
+    }
+    if name == "--repository" {
+        result.repository = text.Copy(value)
+        return true
+    }
+    if name == "--license" {
+        result.license = text.Copy(value)
+        return true
+    }
+    if name == "-o" || name == "--output" {
+        result.output = text.Copy(value)
+        return true
+    }
+    false
+}
+
+fn registryOptionAllowed(command registryCommand, name String) bool {
+    if name == "--registry" return true
+    match command {
+        Publish: name == "--compiler" || name == "--description" ||
+            name == "--repository" || name == "--license"
+        Download: name == "-o" || name == "--output" || name == "--compiler"
+        _: false
+    }
+}
+
+fn applyRegistryPosition(
+    &result registryOptions,
+    value String,
+    position u64
+) bool {
+    match result.command {
+        Publish: if position == 0 {
+            result.project = text.Copy(value)
+            true
+        } else {
+            false
+        }
+        Search: if position == 0 {
+            result.query = text.Copy(value)
+            true
+        } else {
+            false
+        }
+        Versions: if position == 0 {
+            result.name = text.Copy(value)
+            true
+        } else {
+            false
+        }
+        Info: if position == 0 {
+            result.name = text.Copy(value)
+            true
+        } else {
+            if position == 1 {
+                result.version = text.Copy(value)
+                true
+            } else {
+                false
+            }
+        }
+        Documentation: if position == 0 {
+            result.name = text.Copy(value)
+            true
+        } else {
+            if position == 1 {
+                result.version = text.Copy(value)
+                true
+            } else {
+                false
+            }
+        }
+        Download: if position == 0 {
+            result.name = text.Copy(value)
+            true
+        } else {
+            if position == 1 {
+                result.version = text.Copy(value)
+                true
+            } else {
+                false
+            }
+        }
+    }
+}
+
+fn registryPositionCount(command registryCommand) u64 {
+    match command {
+        Publish: 0
+        Search: 1
+        Versions: 1
+        Info: 2
+        Documentation: 2
+        Download: 2
+    }
+}
+
+fn registryCommandIsDownload(command registryCommand) bool {
+    match command {
+        Download: true
+        _: false
+    }
+}
+
+fn validateRegistryOptions(value registryOptions, positions u64) Result<void, failure> {
+    if text.IsEmpty(value.registry) {
+        return failureResult<void>(.InvalidArguments, "registry URL cannot be empty")
+    }
+    if positions < registryPositionCount(value.command) {
+        return failureResult<void>(
+            .InvalidArguments,
+            "registry command is missing required arguments"
+        )
+    }
+    if registryCommandIsDownload(value.command) && text.IsEmpty(value.output) {
+        return failureResult<void>(
+            .InvalidArguments,
+            "registry download requires -o or --output"
+        )
+    }
+    .Ok
+}
+
+fn parseRegistryOptions(args [String]) Result<own registryOptions, failure> {
+    if len(args) < 2 {
+        return failureResult<own registryOptions>(
+            .InvalidArguments,
+            "registry requires a subcommand"
+        )
+    }
+    const command = registryCommandFor(args[1])
+    const selected = match command {
+        None: {
+            return failureResult<own registryOptions>(
+                .InvalidArguments,
+                "unknown registry command: " + args[1]
+            )
+        }
+        Some(value): value
+    }
+    const defaults = defaultRegistryOptions(selected) else error {
+        return .Err(error)
+    }
+    var result = defaults
+    var index usize = 2
+    var position u64 = 0
+    while index < len(args) {
+        const value = argument(args, index)
+        if text.StartsWith(value, "-") {
+            if !registryOptionAllowed(result.command, value) {
+                return failureResult<own registryOptions>(
+                    .InvalidArguments,
+                    "option is not valid for registry command: " + value
+                )
+            }
+            const selectedValue = registryOptionValue(args, index, value) else error {
+                return .Err(error)
+            }
+            if !applyRegistryOption(&result, value, selectedValue) {
+                panic("registry option validation invariant failed")
+            }
+            index += 2
+            continue
+        }
+        if !applyRegistryPosition(&result, value, position) {
+            return failureResult<own registryOptions>(
+                .InvalidArguments,
+                "registry command received too many arguments"
+            )
+        }
+        position += 1
+        index += 1
+    }
+    validateRegistryOptions(result, position) else error {
+        return .Err(error)
+    }
+    .Ok(result)
+}

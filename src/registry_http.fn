@@ -1,0 +1,171 @@
+package foundation.build
+
+import foundation.httpx
+import std.bytes
+import std.format
+import std.text
+
+struct registryResponse {
+    status i32
+    body own bytes.Bytes
+}
+
+fn requestErrorMessage(value httpx.RequestError) String {
+    match value {
+        EmptyMethod: "request method is empty"
+        InvalidURL: "request URL is invalid"
+        InvalidHeader: "request header is invalid"
+        InvalidResponseLimit: "response limit is invalid"
+        InvalidRedirectLimit: "redirect limit is invalid"
+        InvalidTimeout: "request timeout is invalid"
+        InvalidBody: "request body is unavailable"
+    }
+}
+
+fn networkErrorMessage(value httpx.NetworkError) String {
+    match value {
+        InvalidRequest(error): requestErrorMessage(error)
+        Network(error): {
+            discard error
+            "network connection failed"
+        }
+        InvalidURL: "request URL is invalid"
+        TLSUnavailable: "registry TLS transport is unavailable"
+        Cancelled: "registry request was cancelled"
+        Timeout: "registry request timed out"
+        PoolUnavailable: "registry connection pool is unavailable"
+        InvalidResponse: "registry returned an invalid HTTP response"
+        UnsupportedFraming: "registry returned unsupported HTTP framing"
+        ResponseTooLarge: "registry response exceeds the size limit"
+    }
+}
+
+fn clientErrorMessage(value httpx.ClientError<httpx.NetworkError>) String {
+    match value {
+        InvalidRequest(error): requestErrorMessage(error)
+        Transport(error): networkErrorMessage(error)
+        RetryConfiguration(error): {
+            discard error
+            "registry retry configuration is invalid"
+        }
+        Cancelled: "registry request was cancelled"
+        CircuitOpen: "registry circuit is open"
+        InvalidRedirect: "registry returned an invalid redirect"
+        TooManyRedirects: "registry returned too many redirects"
+        ResponseTooLarge: "registry response exceeds the size limit"
+        ResponseBodyUnavailable: "registry response body is unavailable"
+    }
+}
+
+fn registryBase(value String) Result<String, failure> {
+    if !text.StartsWith(value, "http://") {
+        return failureResult<String>(
+            .InvalidArguments,
+            "registry URL must use HTTP with TLS terminated by the deployment boundary"
+        )
+    }
+    var end = text.ByteLen(value)
+    while end > 7 {
+        const byte = text.ByteAt(value, end - 1) else {
+            panic("registry URL boundary invariant failed")
+        }
+        if byte != 47 break
+        end -= 1
+    }
+    const result = text.Slice(value, 0, end) else {
+        return failureResult<String>(.InvalidArguments, "registry URL is invalid")
+    }
+    .Ok(result)
+}
+
+fn registryRequest(
+    method String,
+    url String,
+    body String,
+    token String
+) Result<own registryResponse, failure> {
+    const hasBody = !text.IsEmpty(body)
+    const ownedMethod = text.Copy(method)
+    const ownedURL = text.Copy(url)
+    const ownedBody = text.Copy(body)
+    const created = httpx.NewRequest($ownedMethod, $ownedURL, $ownedBody) else error {
+        discard error
+        return failureResult<own registryResponse>(
+            .InvalidArguments,
+            "registry request is invalid"
+        )
+    }
+    var request = created
+    if !text.IsEmpty(token) {
+        request.SetHeader("Authorization", "Bearer " + token) else error {
+            discard error
+            return failureResult<own registryResponse>(
+                .InvalidArguments,
+                "registry token cannot be sent as an HTTP header"
+            )
+        }
+    }
+    if hasBody {
+        request.SetHeader("Content-Type", "application/json") else error {
+            discard error
+            return failureResult<own registryResponse>(
+                .InvalidArguments,
+                "registry content type cannot be sent as an HTTP header"
+            )
+        }
+    }
+    var builder = httpx.New<httpx.NetworkError>(httpx.Network())
+    const client = builder.Build()
+    const pending = client.Do($request)
+    const outcome = $pending.wait()
+    const httpx.DoOutcome { Client Value } = outcome
+    discard Client
+    const response = Value else error {
+        return failureResult<own registryResponse>(
+            .RegistryUnavailable,
+            clientErrorMessage(error)
+        )
+    }
+    const httpx.Response { Status Headers Body } = response
+    discard Headers
+    .Ok(own registryResponse { status = Status body = Body })
+}
+
+fn registryBinary(
+    $response own registryResponse,
+    expected i32
+) Result<own bytes.Bytes, failure> {
+    const registryResponse { status body } = response
+    if status == expected return .Ok(body)
+    const detail = match body.Text() {
+        Ok(value): ": " + value
+        Err(error): {
+            discard error
+            ""
+        }
+    }
+    failureResult<own bytes.Bytes>(
+        .RegistryRejected,
+        "registry returned HTTP " + format.I32(status) + detail
+    )
+}
+
+fn registryText(
+    $response own registryResponse,
+    expected i32
+) Result<String, failure> {
+    const registryResponse { status body } = response
+    const textBody = body.Text() else {
+        return failureResult<String>(
+            .RegistryRejected,
+            "registry returned a non-text response"
+        )
+    }
+    if status != expected {
+        return failureResult<String>(
+            .RegistryRejected,
+            "registry returned HTTP " + format.I32(status) + ": " + textBody
+        )
+    }
+    .Ok(textBody)
+}

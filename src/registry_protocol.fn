@@ -1,0 +1,471 @@
+package foundation.build
+
+import std.bytes
+import std.collections
+import std.format
+import std.json
+import std.parse
+import std.text
+
+struct snapshotReport {
+    name String
+    version String
+    digest String
+    files u64
+}
+
+struct registryFile {
+    path String
+    size u64
+    digest String
+    executable bool
+}
+
+struct registryRelease {
+    name String
+    version String
+    digest String
+    files u64
+}
+
+fn protocolFailure<T>(message String) Result<T, failure> {
+    failureResult<T>(.RegistryRejected, message)
+}
+
+fn protocolByte(value String, index u64) u64 {
+    const selected = text.ByteAt(value, index) else {
+        panic("registry protocol string boundary failed")
+    }
+    selected
+}
+
+fn protocolSlice(value String, start u64, end u64) String {
+    const selected = text.Slice(value, start, end) else {
+        panic("registry protocol string boundary failed")
+    }
+    selected
+}
+
+fn reportValue(source String, key String) Option<String> {
+    const prefix = key + " "
+    const length = text.ByteLen(source)
+    var start u64 = 0
+    var offset u64 = 0
+    while offset <= length {
+        if offset == length || protocolByte(source, offset) == 10 {
+            const line = protocolSlice(source, start, offset)
+            if text.StartsWith(line, prefix) {
+                return .Some(protocolSlice(line, text.ByteLen(prefix), text.ByteLen(line)))
+            }
+            start = offset + 1
+        }
+        offset += 1
+    }
+    .None
+}
+
+fn requiredReportValue(source String, key String) Result<String, failure> {
+    match reportValue(source, key) {
+        None: protocolFailure<String>("compiler snapshot report is incomplete")
+        Some(value): .Ok(value)
+    }
+}
+
+fn decodeSnapshotReport(source String) Result<snapshotReport, failure> {
+    const name = requiredReportValue(source, "name") else error {
+        return .Err(error)
+    }
+    const version = requiredReportValue(source, "version") else error {
+        return .Err(error)
+    }
+    const digest = requiredReportValue(source, "digest") else error {
+        return .Err(error)
+    }
+    const fileText = requiredReportValue(source, "files") else error {
+        return .Err(error)
+    }
+    const files = parse.U64(fileText) else {
+        return protocolFailure<snapshotReport>("compiler snapshot file count is invalid")
+    }
+    if text.IsEmpty(name) || text.IsEmpty(version) ||
+        !text.StartsWith(digest, "sha256:") || files == 0 {
+        return protocolFailure<snapshotReport>("compiler snapshot report is invalid")
+    }
+    .Ok(snapshotReport {
+        name = name
+        version = version
+        digest = digest
+        files = files
+    })
+}
+
+fn jsonText($value Option<json.Value>) Result<String, failure> {
+    match value {
+        None: protocolFailure<String>("registry response is missing a field")
+        Some(selected): match selected {
+            Text(content): .Ok(content)
+            _: protocolFailure<String>("registry response field has the wrong type")
+        }
+    }
+}
+
+fn jsonU64($value Option<json.Value>) Result<u64, failure> {
+    match value {
+        None: protocolFailure<u64>("registry response is missing a field")
+        Some(selected): match selected {
+            Number(content): {
+                const parsed = parse.U64(content) else {
+                    return protocolFailure<u64>("registry response number is invalid")
+                }
+                .Ok(parsed)
+            }
+            _: protocolFailure<u64>("registry response field has the wrong type")
+        }
+    }
+}
+
+fn jsonBool($value Option<json.Value>) Result<bool, failure> {
+    match value {
+        None: protocolFailure<bool>("registry response is missing a field")
+        Some(selected): match selected {
+            Bool(content): .Ok(content)
+            _: protocolFailure<bool>("registry response field has the wrong type")
+        }
+    }
+}
+
+fn jsonObject($value json.Value) Result<own json.Object, failure> {
+    match value {
+        Object(object): .Ok(object)
+        _: protocolFailure<own json.Object>("registry response is not an object")
+    }
+}
+
+fn setJson(
+    &object json.Object,
+    $name String,
+    $value json.Value
+) Result<void, failure> {
+    object.Set($name, $value) else {
+        return protocolFailure<void>("registry request could not be encoded")
+    }
+    .Ok
+}
+
+fn stringifyJson($object own json.Object) Result<String, failure> {
+    const encoded = json.Stringify(.Object(object)) else {
+        return protocolFailure<String>("registry request could not be encoded")
+    }
+    .Ok(encoded)
+}
+
+fn encodePublicationStart(
+    report snapshotReport,
+    options registryOptions
+) Result<String, failure> {
+    var object = json.NewObject()
+    setJson(&object, "schema", .Text("foundation.registry.publish/v1")) else error {
+        return .Err(error)
+    }
+    setJson(&object, "name", .Text(text.Copy(report.name))) else error {
+        return .Err(error)
+    }
+    setJson(&object, "version", .Text(text.Copy(report.version))) else error {
+        return .Err(error)
+    }
+    setJson(&object, "description", .Text(text.Copy(options.description))) else error {
+        return .Err(error)
+    }
+    setJson(&object, "repository", .Text(text.Copy(options.repository))) else error {
+        return .Err(error)
+    }
+    setJson(&object, "license", .Text(text.Copy(options.license))) else error {
+        return .Err(error)
+    }
+    setJson(&object, "file_count", .Number(format.U64(report.files))) else error {
+        return .Err(error)
+    }
+    stringifyJson($object)
+}
+
+fn decodeSessionID(source String) Result<String, failure> {
+    const parsed = json.Parse(source) else {
+        return protocolFailure<String>("registry returned invalid session JSON")
+    }
+    const decoded = jsonObject($parsed) else error {
+        return .Err(error)
+    }
+    var object = decoded
+    const schema = jsonText(object.Take("schema")) else error {
+        return .Err(error)
+    }
+    const id = jsonText(object.Take("id")) else error {
+        return .Err(error)
+    }
+    if schema != "foundation.registry.session/v1" || text.IsEmpty(id) {
+        return protocolFailure<String>("registry returned an invalid session")
+    }
+    .Ok(id)
+}
+
+fn encodeFileMetadata(value registryFile, chunks u64) Result<String, failure> {
+    var object = json.NewObject()
+    setJson(&object, "schema", .Text("foundation.registry.file/v1")) else error {
+        return .Err(error)
+    }
+    setJson(&object, "path", .Text(text.Copy(value.path))) else error {
+        return .Err(error)
+    }
+    setJson(&object, "size", .Number(format.U64(value.size))) else error {
+        return .Err(error)
+    }
+    setJson(&object, "digest", .Text(text.Copy(value.digest))) else error {
+        return .Err(error)
+    }
+    setJson(&object, "chunks", .Number(format.U64(chunks))) else error {
+        return .Err(error)
+    }
+    setJson(&object, "executable", .Bool(value.executable)) else error {
+        return .Err(error)
+    }
+    stringifyJson($object)
+}
+
+fn decodeRegistryFile($value json.Value) Result<registryFile, failure> {
+    const decoded = jsonObject($value) else error {
+        return .Err(error)
+    }
+    var object = decoded
+    const path = jsonText(object.Take("path")) else error {
+        return .Err(error)
+    }
+    const size = jsonU64(object.Take("size")) else error {
+        return .Err(error)
+    }
+    const digest = jsonText(object.Take("digest")) else error {
+        return .Err(error)
+    }
+    const executable = jsonBool(object.Take("executable")) else error {
+        return .Err(error)
+    }
+    if object.Len() != 0 || text.IsEmpty(path) ||
+        !text.StartsWith(digest, "sha256:") {
+        return protocolFailure<registryFile>("registry file record is invalid")
+    }
+    .Ok(registryFile {
+        path = path
+        size = size
+        digest = digest
+        executable = executable
+    })
+}
+
+fn decodeRegistryFiles(source String) Result<own collections.List<registryFile>, failure> {
+    const parsed = json.Parse(source) else {
+        return protocolFailure<own collections.List<registryFile>>(
+            "registry returned invalid file JSON"
+        )
+    }
+    var values = match parsed {
+        Array(array): array
+        _: {
+            return protocolFailure<own collections.List<registryFile>>(
+                "registry file response is not an array"
+            )
+        }
+    }
+    var result = collections.NewList<registryFile>()
+    while values.Len() > 0 {
+        const selected = values.PopFront()
+        const item = match selected {
+            None: panic("registry file array length invariant failed")
+            Some(value): value
+        }
+        const decoded = decodeRegistryFile($item) else error {
+            return .Err(error)
+        }
+        result.PushFront($decoded)
+    }
+    var ordered = collections.NewList<registryFile>()
+    while !result.IsEmpty() {
+        const selected = result.PopFront()
+        match selected {
+            None: panic("registry file list length invariant failed")
+            Some(value): ordered.PushFront($value)
+        }
+    }
+    .Ok(ordered)
+}
+
+fn decodeRegistryRelease(source String) Result<registryRelease, failure> {
+    const parsed = json.Parse(source) else {
+        return protocolFailure<registryRelease>("registry returned invalid release JSON")
+    }
+    const decoded = jsonObject($parsed) else error {
+        return .Err(error)
+    }
+    var object = decoded
+    const schema = jsonText(object.Take("schema")) else error {
+        return .Err(error)
+    }
+    const name = jsonText(object.Take("name")) else error {
+        return .Err(error)
+    }
+    const version = jsonText(object.Take("version")) else error {
+        return .Err(error)
+    }
+    const digest = jsonText(object.Take("digest")) else error {
+        return .Err(error)
+    }
+    const description = jsonText(object.Take("description")) else error {
+        return .Err(error)
+    }
+    const repository = jsonText(object.Take("repository")) else error {
+        return .Err(error)
+    }
+    const license = jsonText(object.Take("license")) else error {
+        return .Err(error)
+    }
+    const files = jsonU64(object.Take("files")) else error {
+        return .Err(error)
+    }
+    const publishedAt = jsonU64(object.Take("published_at")) else error {
+        return .Err(error)
+    }
+    const logSequence = jsonU64(object.Take("log_sequence")) else error {
+        return .Err(error)
+    }
+    const logHash = jsonText(object.Take("log_hash")) else error {
+        return .Err(error)
+    }
+    discard description
+    discard repository
+    discard license
+    discard publishedAt
+    discard logSequence
+    if schema != "foundation.registry.release/v1" || object.Len() != 0 ||
+        text.IsEmpty(name) || text.IsEmpty(version) || files == 0 ||
+        !text.StartsWith(digest, "sha256:") || !text.StartsWith(logHash, "sha256:") {
+        return protocolFailure<registryRelease>("registry release record is invalid")
+    }
+    .Ok(registryRelease {
+        name = name
+        version = version
+        digest = digest
+        files = files
+    })
+}
+
+fn hexCharacter(value u64) u64 {
+    if value < 10 return 48 + value
+    87 + value
+}
+
+fn upperHexCharacter(value u64) u64 {
+    if value < 10 return 48 + value
+    55 + value
+}
+
+fn protocolWrite(&builder text.Builder, value String) Result<void, failure> {
+    const written = builder.Write(value) else {
+        return protocolFailure<void>("could not encode registry value")
+    }
+    discard written
+    .Ok
+}
+
+fn protocolWriteCodePoint(&builder text.Builder, value u64) Result<void, failure> {
+    const written = builder.WriteCodePoint(value) else {
+        return protocolFailure<void>("could not encode registry value")
+    }
+    discard written
+    .Ok
+}
+
+fn encodeHex(value bytes.Bytes) Result<String, failure> {
+    const length = value.Len() else {
+        return protocolFailure<String>("could not read package digest")
+    }
+    var builder = text.NewBuilder()
+    var index u64 = 0
+    while index < length {
+        const byte = value.At(index) else {
+            return protocolFailure<String>("could not read package digest")
+        }
+        protocolWriteCodePoint(&builder, hexCharacter(byte / 16)) else error {
+            return .Err(error)
+        }
+        protocolWriteCodePoint(&builder, hexCharacter(byte % 16)) else error {
+            return .Err(error)
+        }
+        index += 1
+    }
+    const encoded = builder.Finish() else {
+        return protocolFailure<String>("could not encode package digest")
+    }
+    .Ok(encoded)
+}
+
+fn percentSafe(value u64) bool {
+    (value >= 65 && value <= 90) || (value >= 97 && value <= 122) ||
+        (value >= 48 && value <= 57) || value == 45 || value == 46 ||
+        value == 95 || value == 126
+}
+
+fn percentEncode(value String) Result<String, failure> {
+    var builder = text.NewBuilder()
+    const length = text.ByteLen(value)
+    var index u64 = 0
+    while index < length {
+        const byte = protocolByte(value, index)
+        if percentSafe(byte) {
+            protocolWriteCodePoint(&builder, byte) else error {
+                return .Err(error)
+            }
+        } else {
+            protocolWrite(&builder, "%") else error {
+                return .Err(error)
+            }
+            protocolWriteCodePoint(&builder, upperHexCharacter((byte / 16) % 16)) else error {
+                return .Err(error)
+            }
+            protocolWriteCodePoint(&builder, upperHexCharacter(byte % 16)) else error {
+                return .Err(error)
+            }
+        }
+        index += 1
+    }
+    const encoded = builder.Finish() else {
+        return protocolFailure<String>("could not encode registry URL")
+    }
+    .Ok(encoded)
+}
+
+fn percentEncodePath(value String) Result<String, failure> {
+    var builder = text.NewBuilder()
+    const length = text.ByteLen(value)
+    var index u64 = 0
+    while index < length {
+        const byte = protocolByte(value, index)
+        if byte == 47 || percentSafe(byte) {
+            protocolWriteCodePoint(&builder, byte) else error {
+                return .Err(error)
+            }
+        } else {
+            protocolWrite(&builder, "%") else error {
+                return .Err(error)
+            }
+            protocolWriteCodePoint(&builder, upperHexCharacter((byte / 16) % 16)) else error {
+                return .Err(error)
+            }
+            protocolWriteCodePoint(&builder, upperHexCharacter(byte % 16)) else error {
+                return .Err(error)
+            }
+        }
+        index += 1
+    }
+    const encoded = builder.Finish() else {
+        return protocolFailure<String>("could not encode registry path")
+    }
+    .Ok(encoded)
+}

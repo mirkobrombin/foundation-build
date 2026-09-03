@@ -93,6 +93,7 @@ Foundation Build exposes the package commands owned by the active compiler:
 ./build/foundation package init path/to/project example.project
 ./build/foundation package resolve path/to/project
 ./build/foundation package fetch path/to/project
+./build/foundation package check path/to/project
 ./build/foundation package verify path/to/project
 ./build/foundation package inspect path/to/project
 ./build/foundation package prune path/to/project
@@ -102,6 +103,42 @@ Foundation Build exposes the package commands owned by the active compiler:
 Arguments pass to `foundationc package` without a second manifest parser. Use `--compiler path`
 to select a compiler explicitly. Build, check, test, and install already resolve, fetch, and verify
 before operating on a project.
+
+## Registry
+
+Publish the package described by a project manifest:
+
+```sh
+FOUNDATION_REGISTRY_TOKEN='publisher-token' \
+  ./build/foundation registry publish path/to/project \
+  --registry http://127.0.0.1:8080 \
+  --description 'Package description' \
+  --repository 'https://example.com/owner/project'
+```
+
+The publisher asks `foundationc` for a canonical source snapshot, uploads every file with its
+SHA-256 digest, and commits the release only after the registry verifies the complete package.
+The token is read from `FOUNDATION_REGISTRY_TOKEN` and never passed as a command argument.
+
+Search the catalog and inspect a release:
+
+```sh
+./build/foundation registry search build
+./build/foundation registry versions example.package
+./build/foundation registry info example.package 1.0.0
+./build/foundation registry documentation example.package 1.0.0
+```
+
+Download a verified source snapshot into a new directory:
+
+```sh
+./build/foundation registry download example.package 1.0.0 \
+  -o path/to/package
+```
+
+`FOUNDATION_REGISTRY_URL` selects the server when `--registry` is omitted. The default is
+`http://127.0.0.1:8080`. A download verifies every file and the package digest before the output
+directory is made visible.
 
 ## License
 

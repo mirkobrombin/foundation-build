@@ -28,7 +28,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: mirkobrombin/foundation-lang
-          ref: 6c7049b94759bcf68f95e420be2cc8e168c618a6
+          ref: 7f02e527198fdb686b064a2b4ff9269a635415e6
           path: toolchain
           persist-credentials: false
 
@@ -120,7 +120,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: mirkobrombin/foundation-lang
-          ref: 6c7049b94759bcf68f95e420be2cc8e168c618a6
+          ref: 7f02e527198fdb686b064a2b4ff9269a635415e6
           path: toolchain
           persist-credentials: false
 
@@ -205,7 +205,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: mirkobrombin/foundation-lang
-          ref: 6c7049b94759bcf68f95e420be2cc8e168c618a6
+          ref: 7f02e527198fdb686b064a2b4ff9269a635415e6
           path: toolchain
           persist-credentials: false
 

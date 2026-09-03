@@ -1,0 +1,45 @@
+package foundation.build
+
+fn registryRead(options registryOptions) Result<String, failure> {
+    const base = registryBase(options.registry) else error {
+        return .Err(error)
+    }
+    match options.command {
+        Search: {
+            const query = percentEncode(options.query) else error {
+                return .Err(error)
+            }
+            fetchRegistryText(base, "/v1/search?q=" + query, 200)
+        }
+        Versions: {
+            const name = percentEncode(options.name) else error {
+                return .Err(error)
+            }
+            fetchRegistryText(base, "/v1/packages/" + name, 200)
+        }
+        Info: {
+            const route = registryPackagePath(base, options.name, options.version) else error {
+                return .Err(error)
+            }
+            fetchRegistryText("", route, 200)
+        }
+        Documentation: {
+            const route = registryPackagePath(base, options.name, options.version) else error {
+                return .Err(error)
+            }
+            fetchRegistryText("", route + "/documentation", 200)
+        }
+        _: panic("registry read command invariant failed")
+    }
+}
+
+fn executeRegistry(args [String]) Result<String, failure> {
+    const options = parseRegistryOptions(args) else error {
+        return .Err(error)
+    }
+    match options.command {
+        Publish: publishRegistry(options)
+        Download: downloadRegistry(options)
+        _: registryRead(options)
+    }
+}

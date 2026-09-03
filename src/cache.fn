@@ -151,7 +151,8 @@ fn buildWithCache(options options, key String) Result<bool, failure> {
         return failureResult<bool>(.CacheUnavailable, "could not create cache directory")
     }
     const entry = path.Join(root, key)
-    const artifact = path.Join(entry, "artifact")
+    const artifactName = executableName("artifact")
+    const artifact = path.Join(entry, artifactName)
     const digestPath = path.Join(entry, "digest")
     const cached = fs.Kind(artifact) else error {
         discard error
@@ -177,7 +178,7 @@ fn buildWithCache(options options, key String) Result<bool, failure> {
         discard error
         return failureResult<bool>(.CacheUnavailable, "could not create temporary cache entry")
     }
-    const temporaryArtifact = path.Join(temporary, "artifact")
+    const temporaryArtifact = path.Join(temporary, artifactName)
     runCompiler(options, temporaryArtifact) else error {
         discard fs.RemoveTree(temporary, 32, 4)
         return .Err(error)

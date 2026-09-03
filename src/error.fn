@@ -10,6 +10,8 @@ enum buildError {
     CacheUnavailable
     CompilerUnavailable
     CompilerFailed
+    RegistryUnavailable
+    RegistryRejected
     OutputUnavailable
 }
 

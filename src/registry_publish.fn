@@ -1,0 +1,311 @@
+package foundation.build
+
+import std.bytes
+import std.format
+import std.fs
+import std.path
+import std.process
+import std.text
+
+fn registryChunkSize() u64 {
+    737280
+}
+
+fn snapshotPackage(options registryOptions, root String) Result<snapshotReport, failure> {
+    const output = path.Join(root, "package")
+    const environment [0]String = []
+    const result = process.Run(
+        text.Copy(options.compiler),
+        [
+            "package",
+            "snapshot",
+            text.Copy(options.project),
+            "-o",
+            text.Copy(output)
+        ],
+        environment,
+        $process.DefaultOptions()
+    ) else error {
+        discard error
+        return failureResult<snapshotReport>(
+            .CompilerUnavailable,
+            "could not start compiler: " + options.compiler
+        )
+    }
+    if result.ExitCode != 0 {
+        return failureResult<snapshotReport>(
+            .CompilerFailed,
+            capturedFailureMessage(result, "package snapshot failed")
+        )
+    }
+    const stdout = result.StdoutText() else {
+        return protocolFailure<snapshotReport>("compiler snapshot report is not text")
+    }
+    decodeSnapshotReport(stdout)
+}
+
+fn packageDigest(value bytes.Bytes) Result<String, failure> {
+    var digest = bytes.NewSha256()
+    digest.WriteBytes(value) else {
+        return protocolFailure<String>("could not hash package file")
+    }
+    const finished = digest.Finish() else {
+        return protocolFailure<String>("could not finish package file digest")
+    }
+    const encoded = encodeHex(finished) else error {
+        return .Err(error)
+    }
+    .Ok("sha256:" + encoded)
+}
+
+fn chunkCount(size u64) u64 {
+    if size == 0 return 1
+    (size + registryChunkSize() - 1) / registryChunkSize()
+}
+
+fn defineRegistryFile(
+    base String,
+    token String,
+    session String,
+    index u64,
+    value registryFile,
+    chunks u64
+) Result<void, failure> {
+    const body = encodeFileMetadata(value, chunks) else error {
+        return .Err(error)
+    }
+    const sessionPath = percentEncode(session) else error {
+        return .Err(error)
+    }
+    const response = registryRequest(
+        "PUT",
+        base + "/v1/publish/" + sessionPath + "/manifest/" + format.U64(index),
+        body,
+        token
+    ) else error {
+        return .Err(error)
+    }
+    const accepted = registryText($response, 200) else error {
+        return .Err(error)
+    }
+    discard accepted
+    .Ok
+}
+
+fn uploadRegistryChunk(
+    base String,
+    token String,
+    session String,
+    fileIndex u64,
+    chunkIndex u64,
+    content String
+) Result<void, failure> {
+    const sessionPath = percentEncode(session) else error {
+        return .Err(error)
+    }
+    const response = registryRequest(
+        "PUT",
+        base + "/v1/publish/" + sessionPath + "/chunks/" +
+        format.U64(fileIndex) + "/" + format.U64(chunkIndex),
+        content,
+        token
+    ) else error {
+        return .Err(error)
+    }
+    const accepted = registryText($response, 204) else error {
+        return .Err(error)
+    }
+    discard accepted
+    .Ok
+}
+
+fn uploadRegistryFile(
+    base String,
+    token String,
+    session String,
+    index u64,
+    value registryFile,
+    content bytes.Bytes
+) Result<void, failure> {
+    const chunks = chunkCount(value.size)
+    defineRegistryFile(base, token, session, index, value, chunks) else error {
+        return .Err(error)
+    }
+    var chunk u64 = 0
+    while chunk < chunks {
+        const start = chunk * registryChunkSize()
+        var end = start + registryChunkSize()
+        if end > value.size {
+            end = value.size
+        }
+        const part = content.Slice(start, end) else {
+            return protocolFailure<void>("could not read package file chunk")
+        }
+        const encoded = bytes.EncodeBase64URL(part) else {
+            return protocolFailure<void>("could not encode package file chunk")
+        }
+        uploadRegistryChunk(base, token, session, index, chunk, encoded) else error {
+            return .Err(error)
+        }
+        chunk += 1
+    }
+    .Ok
+}
+
+fn startRegistryPublication(
+    base String,
+    token String,
+    report snapshotReport,
+    options registryOptions
+) Result<String, failure> {
+    const body = encodePublicationStart(report, options) else error {
+        return .Err(error)
+    }
+    const response = registryRequest(
+        "POST",
+        base + "/v1/publish",
+        body,
+        token
+    ) else error {
+        return .Err(error)
+    }
+    const accepted = registryText($response, 201) else error {
+        return .Err(error)
+    }
+    decodeSessionID(accepted)
+}
+
+fn commitRegistryPublication(
+    base String,
+    token String,
+    session String
+) Result<String, failure> {
+    const sessionPath = percentEncode(session) else error {
+        return .Err(error)
+    }
+    const response = registryRequest(
+        "POST",
+        base + "/v1/publish/" + sessionPath + "/commit",
+        "",
+        token
+    ) else error {
+        return .Err(error)
+    }
+    registryText($response, 201)
+}
+
+fn publishSnapshot(
+    root String,
+    base String,
+    token String,
+    report snapshotReport,
+    options registryOptions
+) Result<String, failure> {
+    const session = startRegistryPublication(base, token, report, options) else error {
+        return .Err(error)
+    }
+    const snapshot = path.Join(root, "package")
+    const opened = fs.OpenTree(snapshot, 8193, 4096) else {
+        return failureResult<String>(.InvalidSource, "could not read package snapshot")
+    }
+    var tree = opened
+    var index u64 = 0
+    var reading = true
+    while reading {
+        const next = tree.Next() else {
+            discard tree.Close()
+            return failureResult<String>(.InvalidSource, "could not read package snapshot")
+        }
+        match next {
+            None: {
+                reading = false
+            }
+            Some(entry): {
+                const fs.TreeEntry {
+                    Path as entryPath
+                    Kind
+                    Executable
+                    Size
+                } = entry
+                match Kind {
+                    Directory: {}
+                    File: {
+                        const content = tree.ReadFile(entryPath, 33554432) else {
+                            discard tree.Close()
+                            return failureResult<String>(
+                                .InvalidSource,
+                                "could not read package file: " + entryPath
+                            )
+                        }
+                        const digest = packageDigest(content) else error {
+                            discard tree.Close()
+                            return .Err(error)
+                        }
+                        const value = registryFile {
+                            path = entryPath
+                            size = Size
+                            digest = digest
+                            executable = Executable
+                        }
+                        uploadRegistryFile(base, token, session, index, value, content) else error {
+                            discard tree.Close()
+                            return .Err(error)
+                        }
+                        index += 1
+                    }
+                    _: {
+                        discard tree.Close()
+                        return failureResult<String>(
+                            .InvalidSource,
+                            "package snapshot contains an unsupported entry"
+                        )
+                    }
+                }
+            }
+        }
+    }
+    discard tree.Close()
+    if index != report.files {
+        return protocolFailure<String>("package snapshot file count changed")
+    }
+    commitRegistryPublication(base, token, session)
+}
+
+fn publishRegistry(options registryOptions) Result<String, failure> {
+    const base = registryBase(options.registry) else error {
+        return .Err(error)
+    }
+    const token = publicationToken() else error {
+        return .Err(error)
+    }
+    const workingDirectory = fs.Canonicalize(".") else {
+        return failureResult<String>(
+            .OutputUnavailable,
+            "could not resolve the working directory"
+        )
+    }
+    const temporary = fs.CreateTempDirectory(
+        workingDirectory,
+        ".foundation-publish-"
+    ) else {
+        return failureResult<String>(
+            .OutputUnavailable,
+            "could not create package snapshot directory"
+        )
+    }
+    const report = snapshotPackage(options, temporary) else error {
+        discard fs.RemoveTree(temporary, 16384, 128)
+        return .Err(error)
+    }
+    const published = publishSnapshot(temporary, base, token, report, options) else error {
+        discard fs.RemoveTree(temporary, 16384, 128)
+        return .Err(error)
+    }
+    fs.RemoveTree(temporary, 16384, 128) else {
+        return failureResult<String>(
+            .OutputUnavailable,
+            "could not remove package snapshot directory"
+        )
+    }
+    .Ok(published)
+}

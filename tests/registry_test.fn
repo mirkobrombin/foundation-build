@@ -1,0 +1,139 @@
+package foundation.build
+
+import std.bytes
+
+test "registry options preserve publication metadata" {
+    const parsed = parseRegistryOptions([
+            "registry",
+            "publish",
+            "sample",
+            "--registry",
+            "http://registry.internal",
+            "--compiler",
+            "/sdk/foundationc",
+            "--description",
+            "Sample package",
+            "--repository",
+            "https://example.invalid/sample",
+            "--license",
+            "MIT"
+        ]) else error {
+        fail(error.message)
+    }
+    match parsed.command {
+        Publish: {}
+        _: fail("expected publish command")
+    }
+    expect(parsed.project == "sample")
+    expect(parsed.registry == "http://registry.internal")
+    expect(parsed.compiler == "/sdk/foundationc")
+    expect(parsed.description == "Sample package")
+    expect(parsed.repository == "https://example.invalid/sample")
+    expect(parsed.license == "MIT")
+}
+
+test "registry download requires an output directory" {
+    match parseRegistryOptions([
+            "registry",
+            "download",
+            "sample.package",
+            "1.0.0",
+            "--registry",
+            "http://registry.internal"
+        ]) {
+        Ok(value): {
+            discard value
+            fail("expected missing output failure")
+        }
+        Err(error): expect(error.message ==
+            "registry download requires -o or --output")
+    }
+}
+
+test "compiler snapshot reports retain package identity" {
+    const parsed = decodeSnapshotReport(
+        "snapshot /tmp/package\n" +
+        "name sample.package\n" +
+        "version 1.2.3\n" +
+        "digest sha256:0123\n" +
+        "files 2\n"
+    ) else error {
+        fail(error.message)
+    }
+    expect(parsed.name == "sample.package")
+    expect(parsed.version == "1.2.3")
+    expect(parsed.digest == "sha256:0123")
+    expect(parsed.files == 2)
+}
+
+test "registry URL values use UTF-8 percent encoding" {
+    const query = percentEncode("name with é") else error {
+        fail(error.message)
+    }
+    const file = percentEncodePath("src/a b.fn") else error {
+        fail(error.message)
+    }
+    expect(query == "name%20with%20%C3%A9")
+    expect(file == "src/a%20b.fn")
+}
+
+test "registry file lists preserve server order" {
+    const decoded = decodeRegistryFiles(
+        "[" +
+        "{\"path\":\"foundation.package\",\"size\":1," +
+        "\"digest\":\"sha256:00\",\"executable\":false}," +
+        "{\"path\":\"src/main.fn\",\"size\":2," +
+        "\"digest\":\"sha256:11\",\"executable\":true}" +
+        "]"
+    ) else error {
+        fail(error.message)
+    }
+    var files = decoded
+    const first = files.PopFront()
+    match first {
+        None: fail("expected first registry file")
+        Some(value): expect(value.path == "foundation.package")
+    }
+    const second = files.PopFront()
+    match second {
+        None: fail("expected second registry file")
+        Some(value): {
+            expect(value.path == "src/main.fn")
+            expect(value.executable)
+        }
+    }
+    expect(files.IsEmpty())
+}
+
+test "registry release records retain compiler digest" {
+    const decoded = decodeRegistryRelease(
+        "{" +
+        "\"schema\":\"foundation.registry.release/v1\"," +
+        "\"name\":\"sample.package\"," +
+        "\"version\":\"1.2.3\"," +
+        "\"digest\":\"sha256:0123\"," +
+        "\"description\":\"Sample\"," +
+        "\"repository\":\"https://example.invalid/sample\"," +
+        "\"license\":\"MIT\"," +
+        "\"files\":2," +
+        "\"published_at\":10," +
+        "\"log_sequence\":1," +
+        "\"log_hash\":\"sha256:4567\"" +
+        "}"
+    ) else error {
+        fail(error.message)
+    }
+    expect(decoded.name == "sample.package")
+    expect(decoded.version == "1.2.3")
+    expect(decoded.digest == "sha256:0123")
+    expect(decoded.files == 2)
+}
+
+test "package file digests use registry SHA-256 form" {
+    const digest = packageDigest(bytes.FromText("abc")) else error {
+        fail(error.message)
+    }
+    expect(digest ==
+        "sha256:ba7816bf8f01cfea414140de5dae2223" +
+        "b00361a396177a9cb410ff61f20015ad")
+}

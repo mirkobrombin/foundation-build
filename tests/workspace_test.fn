@@ -1,0 +1,121 @@
+package foundation.build
+
+import std.collections
+import std.fs
+
+test "workspace members are ordered by stable name" {
+    const root = fs.Canonicalize("examples/workspace") else error {
+        discard error
+        fail("expected workspace fixture")
+    }
+    const parsed = parseWorkspace(
+        root,
+        "format foundation.workspace/v1\n" +
+        "member zeta zeta\n" +
+        "member alpha alpha\n"
+    ) else error {
+        fail(error.message)
+    }
+    const workspace { root as workspaceRoot members } = parsed
+    discard workspaceRoot
+    var ordered = members
+    const first = requiredMember(ordered.PopFront())
+    const second = requiredMember(ordered.PopFront())
+    expect(first.name == "alpha")
+    expect(second.name == "zeta")
+    expect(ordered.IsEmpty())
+}
+
+test "workspace rejects duplicate member names" {
+    const root = fs.Canonicalize("examples/workspace") else error {
+        discard error
+        fail("expected workspace fixture")
+    }
+    match parseWorkspace(
+        root,
+        "format foundation.workspace/v1\n" +
+        "member app alpha\n" +
+        "member app zeta\n"
+    ) {
+        Ok(value): {
+            discard value
+            fail("expected duplicate member failure")
+        }
+        Err(error): expect(error.message == "duplicate workspace member: app")
+    }
+}
+
+test "workspace rejects members outside its root" {
+    const root = fs.Canonicalize("examples/workspace") else error {
+        discard error
+        fail("expected workspace fixture")
+    }
+    match parseWorkspace(
+        root,
+        "format foundation.workspace/v1\nmember escape ../hello\n"
+    ) {
+        Ok(value): {
+            discard value
+            fail("expected escaped member failure")
+        }
+        Err(error): expect(error.message ==
+            "workspace member is outside the workspace: ../hello")
+    }
+}
+
+test "workspace rejects names that escape an output root" {
+    const root = fs.Canonicalize("examples/workspace") else error {
+        discard error
+        fail("expected workspace fixture")
+    }
+    match parseWorkspace(
+        root,
+        "format foundation.workspace/v1\nmember .. alpha\n"
+    ) {
+        Ok(value): {
+            discard value
+            fail("expected invalid member failure")
+        }
+        Err(error): expect(error.message ==
+            "workspace member has an invalid name or path")
+    }
+}
+
+test "workspace reports results in member order" {
+    var results = collections.NewList<workspaceResult>()
+    results.PushFront(workspaceResult {
+        name = "zeta"
+        outcome = .Ok("built zeta")
+    })
+    results.PushFront(workspaceResult {
+        name = "alpha"
+        outcome = .Ok("built alpha")
+    })
+    const report = workspaceReport($results) else error {
+        fail(error.message)
+    }
+    expect(report == "alpha: built alpha\nzeta: built zeta")
+}
+
+test "workspace reports every member failure" {
+    var results = collections.NewList<workspaceResult>()
+    results.PushFront(workspaceResult {
+        name = "zeta"
+        outcome = .Err(failure {
+            kind = .CompilerFailed
+            message = "compiler exited with a failure"
+        })
+    })
+    results.PushFront(workspaceResult {
+        name = "alpha"
+        outcome = .Ok("checked alpha")
+    })
+    match workspaceReport($results) {
+        Ok(value): {
+            discard value
+            fail("expected workspace failure")
+        }
+        Err(error): expect(error.message ==
+            "alpha: checked alpha\nzeta: compiler exited with a failure")
+    }
+}

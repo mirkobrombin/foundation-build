@@ -1,0 +1,79 @@
+package foundation.build
+
+import std.env
+import std.fs
+import std.path
+import std.text
+
+fn installPrefix(value String) Result<String, failure> {
+    if !text.IsEmpty(value) return .Ok(text.Copy(value))
+    const home = env.Home() else error {
+        discard error
+        return .Err(failure {
+            kind = .OutputUnavailable
+            message = "could not find the user home directory"
+        })
+    }
+    match home {
+        None: .Err(failure {
+            kind = .OutputUnavailable
+            message = "could not find the user home directory"
+        })
+        Some(value): .Ok(path.Join(value, ".local"))
+    }
+}
+
+fn installBuildOptions(value options, project String, output String) own options {
+    own options {
+        command = .Build
+        project = text.Copy(project)
+        output = text.Copy(output)
+        compiler = text.Copy(value.compiler)
+        backend = text.Copy(value.backend)
+        cache = value.cache
+        outputSeen = true
+        jobs = value.jobs
+        installName = text.Copy(value.installName)
+        prefix = text.Copy(value.prefix)
+        streamOutput = value.streamOutput
+    }
+}
+
+fn installProject(options options) Result<String, failure> {
+    if text.IsEmpty(options.installName) {
+        return .Err(failure {
+            kind = .InvalidArguments
+            message = "install requires --name for a single project"
+        })
+    }
+    if !validMemberName(options.installName) {
+        return .Err(failure {
+            kind = .InvalidArguments
+            message = "install name is invalid: " + options.installName
+        })
+    }
+    const project = fs.Canonicalize(options.project) else error {
+        discard error
+        return .Err(failure {
+            kind = .InvalidProject
+            message = "project does not exist: " + options.project
+        })
+    }
+    const intermediate = path.Join(
+        path.Join(project, ".foundation/install"),
+        options.installName
+    )
+    const buildOptions = installBuildOptions(options, project, intermediate)
+    const cached = buildSingleProject(buildOptions) else error {
+        return .Err(error)
+    }
+    discard cached
+    const prefix = installPrefix(options.prefix) else error {
+        return .Err(error)
+    }
+    const destination = path.Join(path.Join(prefix, "bin"), options.installName)
+    publishOutput(intermediate, destination) else error {
+        return .Err(error)
+    }
+    .Ok("installed " + destination)
+}

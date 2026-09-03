@@ -31,11 +31,14 @@ that the next build rejects it.
 Tests assert observable behavior. Add a negative case for every new failure boundary. A failed or
 cancelled build cannot publish a cache entry. Paths obtained from project input cannot escape a
 declared root, and symbolic links are rejected when source identity depends on the traversed tree.
+Workspace manifests declare membership only. Dependency edges stay in each member's
+`foundation.package`; do not introduce a second package graph. Parallel work must use a bounded
+Foundation worker pool, join every submitted task, and produce stable user-visible output.
 
 Use a short Conventional Commit subject such as `feat: cache verified build artifacts` or
 `fix: reject incomplete cache entries`. Keep commits subject-only unless a compatibility tradeoff
-cannot be read from the diff. Do not add attribution trailers, generated source, local status files,
-or internal work notes.
+cannot be read from the diff. Do not add attribution trailers, generated source, or local status
+files.
 
 The repositories and services remain private until the maintainer approves a visibility change.
 Run the complete publication scrub before any repository, release, artifact, log, or documentation

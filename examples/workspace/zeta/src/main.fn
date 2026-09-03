@@ -1,0 +1,6 @@
+package foundation.build.example.zeta
+
+fn main() i32 {
+    print("zeta")
+    0
+}

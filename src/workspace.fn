@@ -1,0 +1,247 @@
+package foundation.build
+
+import std.collections
+import std.concurrent
+import std.fs
+import std.path
+import std.text
+
+@concurrent.Transferable()
+struct workspaceMember {
+    name String
+    project String
+}
+
+struct workspace {
+    root String
+    members own collections.List<workspaceMember>
+}
+
+fn workspaceSlice(value String, start u64, end u64) String {
+    const result = text.Slice(value, start, end) else error {
+        discard error
+        panic("workspace text boundary is invalid")
+    }
+    result
+}
+
+fn trimWorkspaceLine(value String) String {
+    var start u64 = 0
+    var end = text.ByteLen(value)
+    while start < end {
+        const byte = cacheByteAt(value, start)
+        if byte != 32 && byte != 9 break
+        start += 1
+    }
+    while end > start {
+        const byte = cacheByteAt(value, end - 1)
+        if byte != 32 && byte != 9 && byte != 13 break
+        end -= 1
+    }
+    workspaceSlice(value, start, end)
+}
+
+fn validMemberName(value String) bool {
+    if text.IsEmpty(value) || value == "." || value == ".." return false
+    var index u64 = 0
+    while index < text.ByteLen(value) {
+        const byte = cacheByteAt(value, index)
+        const letter = (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
+        const digit = byte >= 48 && byte <= 57
+        if !letter && !digit && byte != 45 && byte != 95 && byte != 46 return false
+        index += 1
+    }
+    true
+}
+
+fn requiredMember($value Option<workspaceMember>) workspaceMember {
+    match value {
+        None: panic("workspace member list invariant failed")
+        Some(member): member
+    }
+}
+
+fn memberExists(&members collections.List<workspaceMember>, name String) bool {
+    var moved = collections.NewList<workspaceMember>()
+    var found = false
+    while !members.IsEmpty() {
+        const member = requiredMember(members.PopFront())
+        if member.name == name {
+            found = true
+        }
+        moved.PushFront($member)
+    }
+    while !moved.IsEmpty() {
+        members.PushFront(requiredMember(moved.PopFront()))
+    }
+    found
+}
+
+fn compareMembers(left workspaceMember, right workspaceMember) i32 {
+    text.Compare(left.name, right.name)
+}
+
+fn parseMember(
+    root String,
+    line String,
+    &members collections.List<workspaceMember>
+) Result<void, failure> {
+    const payload = workspaceSlice(line, 7, text.ByteLen(line))
+    const separator = match text.Find(payload, " ") {
+        None: {
+            return .Err(failure {
+                kind = .InvalidProject
+                message = "workspace member requires a name and path"
+            })
+        }
+        Some(value): value
+    }
+    const name = workspaceSlice(payload, 0, separator)
+    const memberPath = trimWorkspaceLine(workspaceSlice(
+            payload,
+            separator + 1,
+            text.ByteLen(payload)
+        ))
+    if !validMemberName(name) || text.IsEmpty(memberPath) || text.Contains(memberPath, " ") {
+        return .Err(failure {
+            kind = .InvalidProject
+            message = "workspace member has an invalid name or path"
+        })
+    }
+    if path.IsAbsolute(memberPath) {
+        return .Err(failure {
+            kind = .InvalidProject
+            message = "workspace member path must be relative: " + memberPath
+        })
+    }
+    if memberExists(&members, name) {
+        return .Err(failure {
+            kind = .InvalidProject
+            message = "duplicate workspace member: " + name
+        })
+    }
+    const project = fs.Canonicalize(path.Join(root, memberPath)) else error {
+        discard error
+        return .Err(failure {
+            kind = .InvalidProject
+            message = "workspace member does not exist: " + memberPath
+        })
+    }
+    const relative = path.Relative(root, project) else error {
+        discard error
+        return .Err(failure {
+            kind = .InvalidProject
+            message = "workspace member is outside the workspace: " + memberPath
+        })
+    }
+    if relative == ".." || text.StartsWith(relative, "../") ||
+        text.StartsWith(relative, "..\\") {
+        return .Err(failure {
+            kind = .InvalidProject
+            message = "workspace member is outside the workspace: " + memberPath
+        })
+    }
+    members.PushFront(workspaceMember { name = name project = project })
+    .Ok
+}
+
+fn applyWorkspaceLine(
+    root String,
+    line String,
+    formatSeen bool,
+    &members collections.List<workspaceMember>
+) Result<bool, failure> {
+    if text.IsEmpty(line) || text.StartsWith(line, "#") return .Ok(formatSeen)
+    if line == "format foundation.workspace/v1" && !formatSeen {
+        return .Ok(true)
+    }
+    if text.StartsWith(line, "member ") {
+        parseMember(root, line, &members) else error {
+            return .Err(error)
+        }
+        return .Ok(formatSeen)
+    }
+    .Err(failure {
+        kind = .InvalidProject
+        message = "unknown workspace directive: " + line
+    })
+}
+
+fn parseWorkspace(root String, source String) Result<own workspace, failure> {
+    var members = collections.NewList<workspaceMember>()
+    var formatSeen = false
+    var start u64 = 0
+    while start <= text.ByteLen(source) {
+        const found = text.Find(workspaceSlice(source, start, text.ByteLen(source)), "\n")
+        const end = match found {
+            None: text.ByteLen(source)
+            Some(offset): start + offset
+        }
+        const line = trimWorkspaceLine(workspaceSlice(source, start, end))
+        const nextFormatSeen = applyWorkspaceLine(
+            root,
+            line,
+            formatSeen,
+            &members
+        ) else error {
+            return .Err(error)
+        }
+        formatSeen = nextFormatSeen
+        if end == text.ByteLen(source) break
+        start = end + 1
+    }
+    if !formatSeen {
+        return .Err(failure {
+            kind = .InvalidProject
+            message = "workspace format directive is missing"
+        })
+    }
+    if members.IsEmpty() {
+        return .Err(failure {
+            kind = .InvalidProject
+            message = "workspace has no members"
+        })
+    }
+    .Ok(own workspace {
+        root = text.Copy(root)
+        members = collections.Sort($members, compareMembers)
+    })
+}
+
+fn readWorkspace(project String) Result<Option<own workspace>, failure> {
+    const root = fs.Canonicalize(project) else error {
+        discard error
+        return .Err(failure {
+            kind = .InvalidProject
+            message = "project does not exist: " + project
+        })
+    }
+    const manifest = path.Join(root, "foundation.workspace")
+    const kind = fs.Kind(manifest) else error {
+        discard error
+        return .Err(failure {
+            kind = .InvalidProject
+            message = "could not inspect workspace manifest"
+        })
+    }
+    match kind {
+        Missing: .Ok(.None)
+        File: {
+            const source = fs.ReadTextSync(manifest, 1048576) else error {
+                discard error
+                return .Err(failure {
+                    kind = .InvalidProject
+                    message = "could not read workspace manifest"
+                })
+            }
+            const parsed = parseWorkspace(root, source) else error {
+                return .Err(error)
+            }
+            .Ok(.Some(parsed))
+        }
+        _: .Err(failure {
+            kind = .InvalidProject
+            message = "foundation.workspace must be a regular file"
+        })
+    }
+}

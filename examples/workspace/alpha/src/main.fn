@@ -1,0 +1,6 @@
+package foundation.build.example.alpha
+
+fn main() i32 {
+    print("alpha")
+    0
+}

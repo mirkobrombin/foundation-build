@@ -1,0 +1,156 @@
+package foundation.build
+
+import foundation.worker
+import std.collections
+import std.concurrent
+import std.path
+import std.text
+
+@concurrent.Transferable()
+struct workspaceResult {
+    name String
+    outcome Result<String, failure>
+}
+
+fn copyMemberOptions(base options, member workspaceMember, outputRoot String) own options {
+    const output = match base.command {
+        Build: path.Join(outputRoot, member.name)
+        _: text.Copy(base.output)
+    }
+    own options {
+        command = base.command
+        project = text.Copy(member.project)
+        output = output
+        compiler = text.Copy(base.compiler)
+        backend = text.Copy(base.backend)
+        cache = base.cache
+        outputSeen = base.outputSeen
+        jobs = base.jobs
+        installName = match base.command {
+            Install: text.Copy(member.name)
+            _: text.Copy(base.installName)
+        }
+        prefix = text.Copy(base.prefix)
+        streamOutput = false
+    }
+}
+
+task executeWorkspaceMember(
+    $member workspaceMember,
+    $memberOptions own options,
+    $sender Sender<workspaceResult>
+) void {
+    const name = text.Copy(member.name)
+    discard member
+    const outcome = executeSingle(memberOptions)
+    const sent = sender.send(workspaceResult { name = name outcome = outcome })
+    match sent {
+        Ok: {}
+        Err(error): {
+            discard error
+            panic("workspace result channel closed")
+        }
+    }
+}
+
+fn compareWorkspaceResults(left workspaceResult, right workspaceResult) i32 {
+    text.Compare(left.name, right.name)
+}
+
+fn requiredWorkspaceResult($value Option<workspaceResult>) workspaceResult {
+    match value {
+        None: panic("workspace result list invariant failed")
+        Some(result): result
+    }
+}
+
+fn workspaceCount(value i32) u64 {
+    const result = u64.From(value) else error {
+        discard error
+        panic("workspace member count invariant failed")
+    }
+    result
+}
+
+fn workspaceReport($results own collections.List<workspaceResult>) Result<String, failure> {
+    var ordered = collections.Sort($results, compareWorkspaceResults)
+    var report = ""
+    var failed = false
+    while !ordered.IsEmpty() {
+        const result = requiredWorkspaceResult(ordered.PopFront())
+        const workspaceResult { name outcome } = result
+        match outcome {
+            Ok(status): {
+                if !text.IsEmpty(report) {
+                    report += "\n"
+                }
+                report += name + ": " + status
+            }
+            Err(error): {
+                if !text.IsEmpty(report) {
+                    report += "\n"
+                }
+                report += name + ": " + error.message
+                failed = true
+            }
+        }
+    }
+    if failed {
+        return .Err(failure {
+            kind = .CompilerFailed
+            message = report
+        })
+    }
+    .Ok(report)
+}
+
+task collectWorkspaceResults(
+    $receiver Receiver<workspaceResult>,
+    count u64
+) own collections.List<workspaceResult> {
+    var inbox = receiver
+    var results = collections.NewList<workspaceResult>()
+    var received u64 = 0
+    while received < count {
+        select {
+            const next = inbox.receive(): {
+                results.PushFront($next)
+                received += 1
+            }
+            else error: {
+                discard error
+                panic("workspace result channel closed")
+            }
+        }
+    }
+    results
+}
+
+fn executeWorkspace(options options, $found own workspace) Result<String, failure> {
+    const workspace { root members } = found
+    discard root
+    var pending = members
+    const count = workspaceCount(pending.Len())
+    const workers = if options.jobs < count { options.jobs } else { count }
+    const outputRoot = if options.outputSeen {
+        text.Copy(options.output)
+    } else {
+        "build/foundation"
+    }
+    const Channel { sender receiver } = channel<workspaceResult>(count)
+    const collecting = spawn collectWorkspaceResults($receiver, count)
+    const pool = worker.NewPool(workers)
+    while !pending.IsEmpty() {
+        const member = requiredMember(pending.PopFront())
+        const memberOptions = copyMemberOptions(options, member, outputRoot)
+        pool.Start(spawn executeWorkspaceMember(
+                $member,
+                $memberOptions,
+                sender.clone()
+            ))
+    }
+    discard sender
+    const results = $collecting.wait()
+    pool.Shutdown()
+    workspaceReport($results)
+}

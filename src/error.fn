@@ -1,5 +1,6 @@
 package foundation.build
 
+import std.concurrent
 import std.text
 
 enum buildError {
@@ -12,6 +13,7 @@ enum buildError {
     OutputUnavailable
 }
 
+@concurrent.Transferable()
 struct failure {
     kind buildError
     message String

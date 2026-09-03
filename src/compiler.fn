@@ -4,10 +4,57 @@ import std.io
 import std.process
 import std.text
 
-fn compilerVersion(compiler String) Result<String, failure> {
+fn writeProcessOutput(value process.Output) void {
+    discard io.WriteStdoutBytes(value.Stdout)
+    discard io.WriteStderrBytes(value.Stderr)
+}
+
+fn capturedFailureMessage(value process.Output, message String) String {
+    const stdout = match value.StdoutText() {
+        Ok(content): content
+        Err(error): {
+            discard error
+            ""
+        }
+    }
+    const stderr = match value.StderrText() {
+        Ok(content): content
+        Err(error): {
+            discard error
+            ""
+        }
+    }
+    var result = text.Copy(message)
+    if !text.IsEmpty(stderr) {
+        result += "\n" + stderr
+    }
+    if !text.IsEmpty(stdout) {
+        result += "\n" + stdout
+    }
+    result
+}
+
+fn commandFailure(options options, value process.Output, message String) failure {
+    if options.streamOutput {
+        writeProcessOutput(value)
+        return failure { kind = .CompilerFailed message = text.Copy(message) }
+    }
+    failure {
+        kind = .CompilerFailed
+        message = capturedFailureMessage(value, message)
+    }
+}
+
+fn forwardProcessOutput(options options, value process.Output) void {
+    if options.streamOutput {
+        writeProcessOutput(value)
+    }
+}
+
+fn compilerVersion(options options) Result<String, failure> {
     const environment [0]String = []
     const output = process.Run(
-        text.Copy(compiler),
+        text.Copy(options.compiler),
         ["version"],
         environment,
         $process.DefaultOptions()
@@ -15,15 +62,11 @@ fn compilerVersion(compiler String) Result<String, failure> {
         discard error
         return .Err(failure {
             kind = .CompilerUnavailable
-            message = "could not start compiler: " + compiler
+            message = "could not start compiler: " + options.compiler
         })
     }
     if output.ExitCode != 0 {
-        discard io.WriteStderrBytes(output.Stderr)
-        return .Err(failure {
-            kind = .CompilerFailed
-            message = "compiler version command failed"
-        })
+        return .Err(commandFailure(options, output, "compiler version command failed"))
     }
     const stdout = output.StdoutText() else error {
         discard error
@@ -57,14 +100,10 @@ fn runCompiler(options options, outputPath String) Result<void, failure> {
             message = "could not start compiler: " + options.compiler
         })
     }
-    discard io.WriteStdoutBytes(output.Stdout)
-    discard io.WriteStderrBytes(output.Stderr)
     if output.ExitCode != 0 {
-        return .Err(failure {
-            kind = .CompilerFailed
-            message = "compiler exited with a failure"
-        })
+        return .Err(commandFailure(options, output, "compiler exited with a failure"))
     }
+    forwardProcessOutput(options, output)
     .Ok
 }
 
@@ -96,14 +135,10 @@ fn runCompilerCommand(options options, command String) Result<void, failure> {
             message = "could not start compiler: " + options.compiler
         })
     }
-    discard io.WriteStdoutBytes(output.Stdout)
-    discard io.WriteStderrBytes(output.Stderr)
     if output.ExitCode != 0 {
-        return .Err(failure {
-            kind = .CompilerFailed
-            message = "compiler exited with a failure"
-        })
+        return .Err(commandFailure(options, output, "compiler exited with a failure"))
     }
+    forwardProcessOutput(options, output)
     .Ok
 }
 
@@ -121,14 +156,10 @@ fn runPackageCommand(options options, command String) Result<void, failure> {
             message = "could not start compiler: " + options.compiler
         })
     }
-    discard io.WriteStdoutBytes(output.Stdout)
-    discard io.WriteStderrBytes(output.Stderr)
     if output.ExitCode != 0 {
-        return .Err(failure {
-            kind = .CompilerFailed
-            message = "package " + command + " failed"
-        })
+        return .Err(commandFailure(options, output, "package " + command + " failed"))
     }
+    forwardProcessOutput(options, output)
     .Ok
 }
 

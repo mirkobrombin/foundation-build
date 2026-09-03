@@ -36,6 +36,50 @@ test "build options accept one explicit project" {
     expect(!parsed.cache)
 }
 
+test "workspace options accept parallel jobs" {
+    const parsed = parseOptions(["check", "workspace", "--jobs", "8"]) else error {
+        fail(error.message)
+    }
+    expect(parsed.project == "workspace")
+    expect(parsed.jobs == 8)
+}
+
+test "install options accept name and prefix" {
+    const parsed = parseOptions([
+            "install",
+            "sample",
+            "--name",
+            "sample-app",
+            "--prefix",
+            "/opt/foundation"
+        ]) else error {
+        fail(error.message)
+    }
+    expect(parsed.installName == "sample-app")
+    expect(parsed.prefix == "/opt/foundation")
+}
+
+test "commands reject options they cannot apply" {
+    match parseOptions(["check", "--output", "unused"]) {
+        Ok(value): {
+            discard value
+            fail("expected invalid arguments")
+        }
+        Err(error): expect(error.message ==
+            "option is not valid for this command: --output")
+    }
+}
+
+test "jobs must be positive" {
+    match parseOptions(["build", "--jobs", "0"]) {
+        Ok(value): {
+            discard value
+            fail("expected invalid arguments")
+        }
+        Err(error): expect(error.message == "--jobs requires a positive integer")
+    }
+}
+
 test "unknown options are rejected" {
     match parseOptions(["build", "--unknown"]) {
         Ok(value): {

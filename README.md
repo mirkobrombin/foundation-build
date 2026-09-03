@@ -36,6 +36,45 @@ The LLVM backend is the default. Select the portable C backend when needed:
 `~/.cache/foundation/build`. A failed compiler run is never published, and a cache entry whose
 artifact digest does not match is rejected.
 
+## Workspaces
+
+A `foundation.workspace` file names the projects that belong to one build:
+
+```text
+format foundation.workspace/v1
+member api services/api
+member worker services/worker
+```
+
+The member list does not duplicate package dependencies. Each project's `foundation.package`
+remains the only dependency declaration, and `foundationc` remains responsible for resolving it.
+
+Build independent members in parallel with a fixed worker count:
+
+```sh
+./build/foundation build path/to/workspace -o build/workspace --jobs 4
+```
+
+Member output is printed in name order even when builds finish in another order. `check` and
+`test` accept the same workspace path and `--jobs` option.
+
+## Install
+
+Install one executable under a selected prefix:
+
+```sh
+./build/foundation install path/to/project --name app --prefix ~/.local
+```
+
+For a workspace, each member name becomes its executable name:
+
+```sh
+./build/foundation install path/to/workspace --prefix ~/.local --jobs 4
+```
+
+Installation builds through the verified artifact cache, writes a pending file, and replaces the
+destination only after the complete artifact is available. The default prefix is `~/.local`.
+
 ## Check and test
 
 ```sh
@@ -45,12 +84,6 @@ artifact digest does not match is rejected.
 
 Each command resolves, fetches, and verifies the package graph before invoking the matching
 compiler operation. Compiler output and diagnostic codes pass through unchanged.
-
-## Status
-
-The current private development line covers single-project build, check, test, deterministic
-source keys, verified artifact caching, and atomic output replacement. Workspace scheduling,
-package installation, publishing, and remote registry access are not part of this revision.
 
 ## License
 

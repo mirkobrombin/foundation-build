@@ -1,13 +1,17 @@
 package foundation.build
 
+import std.concurrent
+import std.parse
 import std.text
 
 enum commandKind {
     Build
     Check
+    Install
     Test
 }
 
+@concurrent.Transferable()
 struct options {
     command commandKind
     project String
@@ -15,6 +19,11 @@ struct options {
     compiler String
     backend String
     cache bool
+    outputSeen bool
+    jobs u64
+    installName String
+    prefix String
+    streamOutput bool
 }
 
 fn defaultOptions() own options {
@@ -25,6 +34,11 @@ fn defaultOptions() own options {
         compiler = "foundationc"
         backend = "llvm"
         cache = true
+        outputSeen = false
+        jobs = 4
+        installName = ""
+        prefix = ""
+        streamOutput = true
     }
 }
 
@@ -35,15 +49,121 @@ fn argument(args [String], index usize) String {
 fn parseCommand(value String) Option<commandKind> {
     if value == "build" return .Some(.Build)
     if value == "check" return .Some(.Check)
+    if value == "install" return .Some(.Install)
     if value == "test" return .Some(.Test)
     .None
+}
+
+fn requiredOptionValue(
+    args [String],
+    index usize,
+    optionName String,
+    expectation String
+) Result<String, failure> {
+    if index + 1 < len(args) return .Ok(argument(args, index + 1))
+    .Err(failure {
+        kind = .InvalidArguments
+        message = optionName + " requires " + expectation
+    })
+}
+
+fn parsePathOption(
+    args [String],
+    index usize,
+    &result options
+) Result<Option<usize>, failure> {
+    const value = argument(args, index)
+    const known = value == "-o" || value == "--output" || value == "--compiler" ||
+        value == "--name" || value == "--prefix"
+    if !known return .Ok(.None)
+    const expectation = if value == "--name" { "an executable name" } else { "a path" }
+    const selected = requiredOptionValue(args, index, value, expectation) else error {
+        return .Err(error)
+    }
+    if value == "-o" || value == "--output" {
+        result.output = selected
+        result.outputSeen = true
+        return .Ok(.Some(index + 2))
+    }
+    if value == "--compiler" {
+        result.compiler = selected
+        return .Ok(.Some(index + 2))
+    }
+    if value == "--name" {
+        result.installName = selected
+        return .Ok(.Some(index + 2))
+    }
+    result.prefix = selected
+    .Ok(.Some(index + 2))
+}
+
+fn parseBackendOption(
+    args [String],
+    index usize,
+    &result options
+) Result<Option<usize>, failure> {
+    if args[index] != "--backend" return .Ok(.None)
+    const backend = requiredOptionValue(args, index, "--backend", "llvm or c") else error {
+        return .Err(error)
+    }
+    if backend != "llvm" && backend != "c" {
+        return .Err(failure {
+            kind = .InvalidArguments
+            message = "unsupported backend: " + backend
+        })
+    }
+    result.backend = backend
+    .Ok(.Some(index + 2))
+}
+
+fn parseJobsOption(
+    args [String],
+    index usize,
+    &result options
+) Result<Option<usize>, failure> {
+    if args[index] != "--jobs" return .Ok(.None)
+    const value = requiredOptionValue(
+        args,
+        index,
+        "--jobs",
+        "a positive integer"
+    ) else error {
+        return .Err(error)
+    }
+    const jobs = parse.U64(value) else error {
+        discard error
+        return .Err(failure {
+            kind = .InvalidArguments
+            message = "--jobs requires a positive integer"
+        })
+    }
+    if jobs == 0 {
+        return .Err(failure {
+            kind = .InvalidArguments
+            message = "--jobs requires a positive integer"
+        })
+    }
+    result.jobs = jobs
+    .Ok(.Some(index + 2))
+}
+
+fn optionAllowed(command commandKind, value String) bool {
+    match command {
+        Build: value == "-o" || value == "--output" || value == "--compiler" ||
+            value == "--backend" || value == "--no-cache" || value == "--jobs"
+        Check: value == "--compiler" || value == "--jobs"
+        Install: value == "--compiler" || value == "--backend" ||
+            value == "--no-cache" || value == "--jobs" || value == "--name" ||
+            value == "--prefix"
+        Test: value == "--compiler" || value == "--backend" || value == "--jobs"
+    }
 }
 
 fn parseOptions(args [String]) Result<own options, failure> {
     if len(args) == 0 {
         return .Err(failure {
             kind = .InvalidArguments
-            message = "expected build, check, or test"
+            message = "expected build, check, install, or test"
         })
     }
     var result = defaultOptions()
@@ -61,50 +181,46 @@ fn parseOptions(args [String]) Result<own options, failure> {
     var projectSeen = false
     while index < len(args) {
         const value = argument(args, index)
+        if text.StartsWith(value, "-") && !optionAllowed(result.command, value) {
+            return .Err(failure {
+                kind = .InvalidArguments
+                message = "option is not valid for this command: " + value
+            })
+        }
         if value == "--no-cache" {
             result.cache = false
             index += 1
             continue
         }
-        if value == "-o" || value == "--output" {
-            if index + 1 >= len(args) {
-                return .Err(failure {
-                    kind = .InvalidArguments
-                    message = value + " requires a path"
-                })
-            }
-            result.output = argument(args, index + 1)
-            index += 2
-            continue
+        const pathOption = parsePathOption(args, index, &result) else error {
+            return .Err(error)
         }
-        if value == "--compiler" {
-            if index + 1 >= len(args) {
-                return .Err(failure {
-                    kind = .InvalidArguments
-                    message = "--compiler requires a path"
-                })
+        match pathOption {
+            None: {}
+            Some(next): {
+                index = next
+                continue
             }
-            result.compiler = argument(args, index + 1)
-            index += 2
-            continue
         }
-        if value == "--backend" {
-            if index + 1 >= len(args) {
-                return .Err(failure {
-                    kind = .InvalidArguments
-                    message = "--backend requires llvm or c"
-                })
+        const backendOption = parseBackendOption(args, index, &result) else error {
+            return .Err(error)
+        }
+        match backendOption {
+            None: {}
+            Some(next): {
+                index = next
+                continue
             }
-            const backend = argument(args, index + 1)
-            if backend != "llvm" && backend != "c" {
-                return .Err(failure {
-                    kind = .InvalidArguments
-                    message = "unsupported backend: " + backend
-                })
+        }
+        const jobsOption = parseJobsOption(args, index, &result) else error {
+            return .Err(error)
+        }
+        match jobsOption {
+            None: {}
+            Some(next): {
+                index = next
+                continue
             }
-            result.backend = backend
-            index += 2
-            continue
         }
         if text.StartsWith(value, "-") {
             return .Err(failure {

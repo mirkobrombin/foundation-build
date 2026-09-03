@@ -5,16 +5,19 @@ import std.io
 fn usage() String {
     "usage:\n" +
         "  foundation build [project] [-o output] [--backend llvm|c] " +
-        "[--compiler path] [--no-cache]\n" +
-        "  foundation check [project] [--compiler path]\n" +
-        "  foundation test [project] [--backend llvm|c] [--compiler path]\n"
+        "[--compiler path] [--no-cache] [--jobs count]\n" +
+        "  foundation check [project] [--compiler path] [--jobs count]\n" +
+        "  foundation install [project] [--name executable] [--prefix path] " +
+        "[--jobs count]\n" +
+        "  foundation test [project] [--backend llvm|c] [--compiler path] " +
+        "[--jobs count]\n"
 }
 
 fn printFailure(value failure) void {
     discard io.WriteStderrText("foundation: " + value.message + "\n")
 }
 
-fn buildProject(options options) Result<void, failure> {
+fn buildSingleProject(options options) Result<bool, failure> {
     prepareProject(options) else error {
         return .Err(error)
     }
@@ -22,9 +25,9 @@ fn buildProject(options options) Result<void, failure> {
         runCompiler(options, options.output) else error {
             return .Err(error)
         }
-        return .Ok
+        return .Ok(false)
     }
-    const version = compilerVersion(options.compiler) else error {
+    const version = compilerVersion(options) else error {
         return .Err(error)
     }
     const key = digestProject(options.project, version) else error {
@@ -33,26 +36,47 @@ fn buildProject(options options) Result<void, failure> {
     const cached = buildWithCache(options, key) else error {
         return .Err(error)
     }
-    const state = if cached { "cached" } else { "built" }
-    discard io.WriteStdoutText(state + " " + options.output + "\n")
-    .Ok
+    .Ok(cached)
 }
 
-fn execute(options options) Result<void, failure> {
+fn executeSingle(options options) Result<String, failure> {
     match options.command {
-        Build: buildProject(options)
+        Build: {
+            const cached = buildSingleProject(options) else error {
+                return .Err(error)
+            }
+            const state = if cached { "cached" } else { "built" }
+            .Ok(state + " " + options.output)
+        }
         Check: {
             prepareProject(options) else error {
                 return .Err(error)
             }
-            runCompilerCommand(options, "check")
+            runCompilerCommand(options, "check") else error {
+                return .Err(error)
+            }
+            .Ok("checked " + options.project)
         }
+        Install: installProject(options)
         Test: {
             prepareProject(options) else error {
                 return .Err(error)
             }
-            runCompilerCommand(options, "test")
+            runCompilerCommand(options, "test") else error {
+                return .Err(error)
+            }
+            .Ok("tested " + options.project)
         }
+    }
+}
+
+fn execute(options options) Result<String, failure> {
+    const discovered = readWorkspace(options.project) else error {
+        return .Err(error)
+    }
+    match discovered {
+        None: executeSingle(options)
+        Some(found): executeWorkspace(options, $found)
     }
 }
 
@@ -62,9 +86,10 @@ fn main(args [String]) i32 {
         discard io.WriteStderrText(usage())
         return 2
     }
-    execute(parsed) else error {
+    const result = execute(parsed) else error {
         printFailure(error)
         return 1
     }
+    discard io.WriteStdoutText(result + "\n")
     0
 }

@@ -31,7 +31,7 @@ fn buildSingleProject(options options) Result<bool, failure> {
     const version = compilerVersion(options) else error {
         return .Err(error)
     }
-    const key = digestProject(options.project, version) else error {
+    const key = digestProject(options.project, version, options.backend) else error {
         return .Err(error)
     }
     const cached = buildWithCache(options, key) else error {

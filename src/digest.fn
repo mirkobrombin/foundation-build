@@ -18,7 +18,11 @@ fn writeDigestText(&digest bytes.Sha256, value String) Result<void, failure> {
     .Ok
 }
 
-fn digestProject(project String, compilerVersion String) Result<String, failure> {
+fn digestProject(
+    project String,
+    compilerVersion String,
+    backend String
+) Result<String, failure> {
     const opened = fs.OpenTree(project, 100000, 4096) else error {
         discard error
         return .Err(failure {
@@ -32,6 +36,9 @@ fn digestProject(project String, compilerVersion String) Result<String, failure>
         return .Err(error)
     }
     writeDigestText(&digest, compilerVersion + "\n") else error {
+        return .Err(error)
+    }
+    writeDigestText(&digest, "backend " + backend + "\n") else error {
         return .Err(error)
     }
 

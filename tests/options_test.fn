@@ -153,3 +153,13 @@ test "output paths create only their parent directory" {
     expect(outputDirectory("build/app") == "build")
     expect(outputDirectory("/tmp/app") == "/tmp")
 }
+
+test "build backends use distinct cache keys" {
+    const llvm = digestProject("examples/hello", "foundationc 0.1.0", "llvm") else error {
+        fail(error.message)
+    }
+    const c = digestProject("examples/hello", "foundationc 0.1.0", "c") else error {
+        fail(error.message)
+    }
+    expect(llvm != c)
+}

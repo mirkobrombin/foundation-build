@@ -40,6 +40,11 @@ test "build options accept one explicit project" {
     expect(!parsed.cache)
 }
 
+test "workspace output keeps the requested directory" {
+    const output = workspaceOutputRoot(executableName("out/workspace"))
+    expect(output == "out/workspace")
+}
+
 test "workspace options accept parallel jobs" {
     const parsed = parseOptions(["check", "workspace", "--jobs", "8"]) else error {
         fail(error.message)

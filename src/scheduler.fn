@@ -134,7 +134,7 @@ fn executeWorkspace(options options, $found own workspace) Result<String, failur
     const count = workspaceCount(pending.Len())
     const workers = if options.jobs < count { options.jobs } else { count }
     const outputRoot = if options.outputSeen {
-        text.Copy(options.output)
+        workspaceOutputRoot(options.output)
     } else {
         "build/foundation"
     }

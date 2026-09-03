@@ -29,6 +29,7 @@ fn installBuildOptions(value options, project String, output String) own options
         project = text.Copy(project)
         output = text.Copy(output)
         compiler = text.Copy(value.compiler)
+        registry = text.Copy(value.registry)
         backend = text.Copy(value.backend)
         cache = value.cache
         outputSeen = true

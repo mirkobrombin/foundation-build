@@ -129,6 +129,60 @@ test "registry release records retain compiler digest" {
     expect(decoded.files == 2)
 }
 
+test "compiler requirement reports retain registry constraints" {
+    const decoded = decodeRemoteRequirements(
+        "format foundation.package.requirements/v1\n" +
+        "registry foundation sample.package ^1.2.0\n"
+    ) else error {
+        fail(error.message)
+    }
+    var requirements = decoded
+    const selected = requirements.PopFront()
+    match selected {
+        None: fail("expected one registry requirement")
+        Some(value): {
+            expect(value.registry == "foundation")
+            expect(value.name == "sample.package")
+            expect(value.requirement == "^1.2.0")
+        }
+    }
+    expect(requirements.IsEmpty())
+}
+
+test "compiler lock reports retain exact registry releases" {
+    const decoded = decodeRemoteLock(
+        "format foundation.package.locked/v1\n" +
+        "target linux\n" +
+        "registry foundation sample.package 1.2.3 sha256:0123\n"
+    ) else error {
+        fail(error.message)
+    }
+    var lock = decoded
+    expect(lock.present)
+    const selected = lock.packages.PopFront()
+    match selected {
+        None: fail("expected one locked registry package")
+        Some(value): {
+            expect(value.registry == "foundation")
+            expect(value.name == "sample.package")
+            expect(value.version == "1.2.3")
+            expect(value.digest == "sha256:0123")
+        }
+    }
+    expect(lock.packages.IsEmpty())
+}
+
+test "compiler lock reports distinguish an absent lock" {
+    const decoded = decodeRemoteLock(
+        "format foundation.package.locked/v1\nabsent\n"
+    ) else error {
+        fail(error.message)
+    }
+    var lock = decoded
+    expect(!lock.present)
+    expect(lock.packages.IsEmpty())
+}
+
 test "package file digests use registry SHA-256 form" {
     const digest = packageDigest(bytes.FromText("abc")) else error {
         fail(error.message)

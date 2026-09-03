@@ -297,11 +297,10 @@ fn decodeRegistryFiles(source String) Result<own collections.List<registryFile>,
     .Ok(ordered)
 }
 
-fn decodeRegistryRelease(source String) Result<registryRelease, failure> {
-    const parsed = json.Parse(source) else {
-        return protocolFailure<registryRelease>("registry returned invalid release JSON")
-    }
-    const decoded = jsonObject($parsed) else error {
+fn decodeRegistryReleaseValue(
+    $value json.Value
+) Result<registryRelease, failure> {
+    const decoded = jsonObject($value) else error {
         return .Err(error)
     }
     var object = decoded
@@ -354,6 +353,49 @@ fn decodeRegistryRelease(source String) Result<registryRelease, failure> {
         digest = digest
         files = files
     })
+}
+
+fn decodeRegistryRelease(source String) Result<registryRelease, failure> {
+    const parsed = json.Parse(source) else {
+        return protocolFailure<registryRelease>("registry returned invalid release JSON")
+    }
+    decodeRegistryReleaseValue($parsed)
+}
+
+fn decodeRegistryReleases(
+    source String
+) Result<own collections.List<registryRelease>, failure> {
+    const parsed = json.Parse(source) else {
+        return protocolFailure<own collections.List<registryRelease>>(
+            "registry returned invalid release JSON"
+        )
+    }
+    var values = match parsed {
+        Array(array): array
+        _: {
+            return protocolFailure<own collections.List<registryRelease>>(
+                "registry release response is not an array"
+            )
+        }
+    }
+    if values.Len() > 4096 {
+        return protocolFailure<own collections.List<registryRelease>>(
+            "registry release response exceeds the version limit"
+        )
+    }
+    var result = collections.NewList<registryRelease>()
+    while values.Len() > 0 {
+        const selected = values.PopFront()
+        const item = match selected {
+            None: panic("registry release array length invariant failed")
+            Some(value): value
+        }
+        const decoded = decodeRegistryReleaseValue($item) else error {
+            return .Err(error)
+        }
+        result.PushFront($decoded)
+    }
+    .Ok(result)
 }
 
 fn hexCharacter(value u64) u64 {

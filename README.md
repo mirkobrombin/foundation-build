@@ -4,9 +4,9 @@
   <p><strong>One command from source to a verified, reusable build.</strong></p>
 </div>
 
-Foundation Build is the workspace and package workflow for Foundation projects. It resolves the
-package lock, fetches and verifies dependencies, runs the compiler, and reuses a content-addressed
-artifact only after its digest passes verification.
+Foundation Build is the workspace and package workflow for Foundation projects. It creates a
+package lock when one is absent, fetches and verifies its exact dependencies, runs the compiler,
+and reuses a content-addressed artifact only after its digest passes verification.
 
 The compiler remains the authority for Foundation syntax, package resolution, and native output.
 Foundation Build coordinates those operations without maintaining a second parser or package
@@ -35,6 +35,18 @@ The LLVM backend is the default. Select the portable C backend when needed:
 `FOUNDATION_BUILD_CACHE` selects the artifact cache. Without it, Foundation Build uses
 `~/.cache/foundation/build`. A failed compiler run is never published, and a cache entry whose
 artifact digest does not match is rejected.
+
+Dependencies declared against the `foundation` registry are downloaded before resolution. Set
+`FOUNDATION_REGISTRY_URL` or pass `--registry URL` to select the server. The compiler reports the
+requirements and selects compatible versions; Foundation Build does not parse manifests or
+implement semantic-version rules.
+
+Once a lock exists, normal commands keep its selected versions and use verified packages from the
+local mirror without contacting the registry. Update compatible versions explicitly:
+
+```sh
+./build/foundation package update path/to/project --registry http://127.0.0.1:8080
+```
 
 ## Workspaces
 
@@ -82,8 +94,9 @@ destination only after the complete artifact is available. The default prefix is
 ./build/foundation test path/to/project
 ```
 
-Each command resolves, fetches, and verifies the package graph before invoking the matching
-compiler operation. Compiler output and diagnostic codes pass through unchanged.
+Each command creates a missing lock, fetches missing locked packages, and verifies the package
+graph before invoking the matching compiler operation. Compiler output and diagnostic codes pass
+through unchanged.
 
 ## Packages
 
@@ -91,6 +104,7 @@ Foundation Build exposes the package commands owned by the active compiler:
 
 ```sh
 ./build/foundation package init path/to/project example.project
+./build/foundation package update path/to/project
 ./build/foundation package resolve path/to/project
 ./build/foundation package fetch path/to/project
 ./build/foundation package check path/to/project
@@ -100,9 +114,9 @@ Foundation Build exposes the package commands owned by the active compiler:
 ./build/foundation package export path/to/project -o build/package --format rust
 ```
 
-Arguments pass to `foundationc package` without a second manifest parser. Use `--compiler path`
-to select a compiler explicitly. Build, check, test, and install already resolve, fetch, and verify
-before operating on a project.
+Except for `update`, arguments pass to `foundationc package` without a second manifest parser. The
+update command fills the local registry mirror, then asks the compiler to resolve, fetch, and verify
+the new lock. Use `--compiler path` to select a compiler explicitly.
 
 ## Registry
 

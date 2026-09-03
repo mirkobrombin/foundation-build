@@ -5,15 +5,17 @@ import std.io
 fn usage() String {
     "usage:\n" +
         "  foundation build [project] [-o output] [--backend llvm|c] " +
-        "[--compiler path] [--no-cache] [--jobs count]\n" +
-        "  foundation check [project] [--compiler path] [--jobs count]\n" +
-        "  foundation install [project] [--name executable] [--prefix path] " +
+        "[--compiler path] [--registry URL] [--no-cache] [--jobs count]\n" +
+        "  foundation check [project] [--compiler path] [--registry URL] " +
         "[--jobs count]\n" +
+        "  foundation install [project] [--name executable] [--prefix path] " +
+        "[--registry URL] [--jobs count]\n" +
         "  foundation package <command> [arguments] [--compiler path]\n" +
+        "  foundation package update <project> [--registry URL] [--compiler path]\n" +
         "  foundation registry <publish|search|versions|info|documentation|download> " +
         "[arguments]\n" +
         "  foundation test [project] [--backend llvm|c] [--compiler path] " +
-        "[--jobs count]\n"
+        "[--registry URL] [--jobs count]\n"
 }
 
 fn printFailure(value failure) void {

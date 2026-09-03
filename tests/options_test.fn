@@ -11,6 +11,7 @@ test "build options keep stable defaults" {
     expect(parsed.project == ".")
     expect(parsed.output == executableName("build/foundation/app"))
     expect(parsed.compiler == "foundationc")
+    expect(parsed.registry == "")
     expect(parsed.backend == "llvm")
     expect(parsed.cache)
 }
@@ -25,6 +26,8 @@ test "build options accept one explicit project" {
             "c",
             "--compiler",
             "/sdk/foundationc",
+            "--registry",
+            "http://registry.internal",
             "--no-cache"
         ]) else error {
         fail(error.message)
@@ -32,6 +35,7 @@ test "build options accept one explicit project" {
     expect(parsed.project == "sample")
     expect(parsed.output == executableName("out/sample"))
     expect(parsed.compiler == "/sdk/foundationc")
+    expect(parsed.registry == "http://registry.internal")
     expect(parsed.backend == "c")
     expect(!parsed.cache)
 }
@@ -126,6 +130,23 @@ test "package commands reject an empty compiler override" {
         }
         Err(error): expect(error.message == "package accepts one --compiler path")
     }
+}
+
+test "package update accepts a registry endpoint" {
+    const parsed = packageUpdateOptions([
+            "package",
+            "update",
+            "sample",
+            "--registry",
+            "http://registry.internal",
+            "--compiler",
+            "/sdk/foundationc"
+        ]) else error {
+        fail(error.message)
+    }
+    expect(parsed.project == "sample")
+    expect(parsed.registry == "http://registry.internal")
+    expect(parsed.compiler == "/sdk/foundationc")
 }
 
 test "unknown options are rejected" {

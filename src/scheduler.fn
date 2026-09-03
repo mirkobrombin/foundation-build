@@ -22,6 +22,7 @@ fn copyMemberOptions(base options, member workspaceMember, outputRoot String) ow
         project = text.Copy(member.project)
         output = output
         compiler = text.Copy(base.compiler)
+        registry = text.Copy(base.registry)
         backend = text.Copy(base.backend)
         cache = base.cache
         outputSeen = base.outputSeen

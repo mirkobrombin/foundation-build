@@ -112,12 +112,17 @@ fn publishOutput(source String, destination String) Result<void, failure> {
             message = "could not publish build output: " + destination
         })
     }
-    fs.SetExecutable(destination, true) else error {
-        discard error
-        return .Err(failure {
-            kind = .OutputUnavailable
-            message = "could not mark build output executable: " + destination
-        })
+    match fs.SetExecutable(destination, true) {
+        Ok: {}
+        Err(error): match error {
+            Unsupported: {}
+            _: {
+                return .Err(failure {
+                    kind = .OutputUnavailable
+                    message = "could not mark build output executable: " + destination
+                })
+            }
+        }
     }
     .Ok
 }

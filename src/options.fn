@@ -17,6 +17,7 @@ struct options {
     project String
     output String
     compiler String
+    registry String
     backend String
     cache bool
     outputSeen bool
@@ -32,6 +33,7 @@ fn defaultOptions() own options {
         project = "."
         output = executableName("build/foundation/app")
         compiler = "foundationc"
+        registry = ""
         backend = "llvm"
         cache = true
         outputSeen = false
@@ -74,9 +76,13 @@ fn parsePathOption(
 ) Result<Option<usize>, failure> {
     const value = argument(args, index)
     const known = value == "-o" || value == "--output" || value == "--compiler" ||
-        value == "--name" || value == "--prefix"
+        value == "--registry" || value == "--name" || value == "--prefix"
     if !known return .Ok(.None)
-    const expectation = if value == "--name" { "an executable name" } else { "a path" }
+    const expectation = if value == "--name" {
+        "an executable name"
+    } else {
+        if value == "--registry" { "a URL" } else { "a path" }
+    }
     const selected = requiredOptionValue(args, index, value, expectation) else error {
         return .Err(error)
     }
@@ -87,6 +93,10 @@ fn parsePathOption(
     }
     if value == "--compiler" {
         result.compiler = selected
+        return .Ok(.Some(index + 2))
+    }
+    if value == "--registry" {
+        result.registry = selected
         return .Ok(.Some(index + 2))
     }
     if value == "--name" {
@@ -150,12 +160,14 @@ fn parseJobsOption(
 fn optionAllowed(command commandKind, value String) bool {
     match command {
         Build: value == "-o" || value == "--output" || value == "--compiler" ||
-            value == "--backend" || value == "--no-cache" || value == "--jobs"
-        Check: value == "--compiler" || value == "--jobs"
+            value == "--registry" || value == "--backend" ||
+            value == "--no-cache" || value == "--jobs"
+        Check: value == "--compiler" || value == "--registry" || value == "--jobs"
         Install: value == "--compiler" || value == "--backend" ||
-            value == "--no-cache" || value == "--jobs" || value == "--name" ||
-            value == "--prefix"
-        Test: value == "--compiler" || value == "--backend" || value == "--jobs"
+            value == "--registry" || value == "--no-cache" ||
+            value == "--jobs" || value == "--name" || value == "--prefix"
+        Test: value == "--compiler" || value == "--registry" ||
+            value == "--backend" || value == "--jobs"
     }
 }
 

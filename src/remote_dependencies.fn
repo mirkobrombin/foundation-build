@@ -1,0 +1,709 @@
+package foundation.build
+
+import std.collections
+import std.fs
+import std.path
+import std.process
+import std.text
+
+struct remoteRequirement {
+    registry String
+    name String
+    requirement String
+}
+
+struct lockedRemotePackage {
+    registry String
+    name String
+    version String
+    digest String
+}
+
+struct remoteLock {
+    present bool
+    packages own collections.List<lockedRemotePackage>
+}
+
+fn requirementLine(value String) Result<remoteRequirement, failure> {
+    const prefix = "registry "
+    if !text.StartsWith(value, prefix) {
+        return protocolFailure<remoteRequirement>(
+            "compiler package requirement report is invalid"
+        )
+    }
+    const content = protocolSlice(value, text.ByteLen(prefix), text.ByteLen(value))
+    const first = match text.Find(content, " ") {
+        None: {
+            return protocolFailure<remoteRequirement>(
+                "compiler package requirement report is invalid"
+            )
+        }
+        Some(value): value
+    }
+    const registry = protocolSlice(content, 0, first)
+    const remaining = protocolSlice(content, first + 1, text.ByteLen(content))
+    const second = match text.Find(remaining, " ") {
+        None: {
+            return protocolFailure<remoteRequirement>(
+                "compiler package requirement report is invalid"
+            )
+        }
+        Some(value): value
+    }
+    const name = protocolSlice(remaining, 0, second)
+    const requirement = protocolSlice(
+        remaining,
+        second + 1,
+        text.ByteLen(remaining)
+    )
+    if text.IsEmpty(registry) || text.IsEmpty(name) || text.IsEmpty(requirement) ||
+        text.Contains(requirement, " ") {
+        return protocolFailure<remoteRequirement>(
+            "compiler package requirement report is invalid"
+        )
+    }
+    .Ok(remoteRequirement {
+        registry = registry
+        name = name
+        requirement = requirement
+    })
+}
+
+fn appendRequirementReportLine(
+    &result collections.List<remoteRequirement>,
+    line String,
+    lineNumber u64
+) Result<void, failure> {
+    if lineNumber == 0 {
+        if line != "format foundation.package.requirements/v1" {
+            return protocolFailure<void>(
+                "compiler package requirement report has the wrong format"
+            )
+        }
+        return .Ok
+    }
+    if text.IsEmpty(line) return .Ok
+    const value = requirementLine(line) else error {
+        return .Err(error)
+    }
+    result.PushFront($value)
+    .Ok
+}
+
+fn decodeRemoteRequirements(
+    source String
+) Result<own collections.List<remoteRequirement>, failure> {
+    var result = collections.NewList<remoteRequirement>()
+    const length = text.ByteLen(source)
+    var start u64 = 0
+    var offset u64 = 0
+    var lineNumber u64 = 0
+    while offset <= length {
+        if offset == length || protocolByte(source, offset) == 10 {
+            var end = offset
+            if end > start && protocolByte(source, end - 1) == 13 {
+                end -= 1
+            }
+            const line = protocolSlice(source, start, end)
+            appendRequirementReportLine(&result, line, lineNumber) else error {
+                return .Err(error)
+            }
+            lineNumber += 1
+            start = offset + 1
+        }
+        offset += 1
+    }
+    if lineNumber == 0 {
+        return protocolFailure<own collections.List<remoteRequirement>>(
+            "compiler package requirement report is empty"
+        )
+    }
+    .Ok(result)
+}
+
+fn lockedPackageLine(value String) Result<lockedRemotePackage, failure> {
+    const prefix = "registry "
+    if !text.StartsWith(value, prefix) {
+        return protocolFailure<lockedRemotePackage>(
+            "compiler package lock report is invalid"
+        )
+    }
+    const content = protocolSlice(value, text.ByteLen(prefix), text.ByteLen(value))
+    const first = match text.Find(content, " ") {
+        None: {
+            return protocolFailure<lockedRemotePackage>(
+                "compiler package lock report is invalid"
+            )
+        }
+        Some(value): value
+    }
+    const registry = protocolSlice(content, 0, first)
+    const afterRegistry = protocolSlice(content, first + 1, text.ByteLen(content))
+    const second = match text.Find(afterRegistry, " ") {
+        None: {
+            return protocolFailure<lockedRemotePackage>(
+                "compiler package lock report is invalid"
+            )
+        }
+        Some(value): value
+    }
+    const name = protocolSlice(afterRegistry, 0, second)
+    const afterName = protocolSlice(afterRegistry, second + 1, text.ByteLen(afterRegistry))
+    const third = match text.Find(afterName, " ") {
+        None: {
+            return protocolFailure<lockedRemotePackage>(
+                "compiler package lock report is invalid"
+            )
+        }
+        Some(value): value
+    }
+    const version = protocolSlice(afterName, 0, third)
+    const digest = protocolSlice(afterName, third + 1, text.ByteLen(afterName))
+    if text.IsEmpty(registry) || text.IsEmpty(name) || text.IsEmpty(version) ||
+        text.IsEmpty(digest) || text.Contains(digest, " ") {
+        return protocolFailure<lockedRemotePackage>(
+            "compiler package lock report is invalid"
+        )
+    }
+    .Ok(lockedRemotePackage {
+        registry = registry
+        name = name
+        version = version
+        digest = digest
+    })
+}
+
+fn appendRemoteLockReportLine(
+    &result remoteLock,
+    line String,
+    lineNumber u64
+) Result<void, failure> {
+    if lineNumber == 0 {
+        if line != "format foundation.package.locked/v1" {
+            return protocolFailure<void>(
+                "compiler package lock report has the wrong format"
+            )
+        }
+        return .Ok
+    }
+    if lineNumber == 1 {
+        if line == "absent" return .Ok
+        const targetPrefix = "target "
+        const validTarget = text.StartsWith(line, targetPrefix) &&
+            text.ByteLen(line) > text.ByteLen(targetPrefix) &&
+            !text.Contains(protocolSlice(
+                line,
+                text.ByteLen(targetPrefix),
+                text.ByteLen(line)
+            ), " ")
+        if !validTarget {
+            return protocolFailure<void>("compiler package lock report is invalid")
+        }
+        result.present = true
+        return .Ok
+    }
+    if text.IsEmpty(line) return .Ok
+    if !result.present {
+        return protocolFailure<void>("compiler package lock report is invalid")
+    }
+    const value = lockedPackageLine(line) else error {
+        return .Err(error)
+    }
+    result.packages.PushFront($value)
+    .Ok
+}
+
+fn decodeRemoteLock(source String) Result<own remoteLock, failure> {
+    var result = own remoteLock {
+        present = false
+        packages = collections.NewList<lockedRemotePackage>()
+    }
+    const length = text.ByteLen(source)
+    var start u64 = 0
+    var offset u64 = 0
+    var lineNumber u64 = 0
+    while offset <= length {
+        if offset == length || protocolByte(source, offset) == 10 {
+            var end = offset
+            if end > start && protocolByte(source, end - 1) == 13 {
+                end -= 1
+            }
+            const line = protocolSlice(source, start, end)
+            appendRemoteLockReportLine(&result, line, lineNumber) else error {
+                return .Err(error)
+            }
+            lineNumber += 1
+            start = offset + 1
+        }
+        offset += 1
+    }
+    if lineNumber < 2 {
+        return protocolFailure<own remoteLock>(
+            "compiler package lock report is incomplete"
+        )
+    }
+    .Ok(result)
+}
+
+fn compilerRemoteRequirements(
+    options options,
+    project String
+) Result<own collections.List<remoteRequirement>, failure> {
+    const environment [0]String = []
+    const output = process.Run(
+        text.Copy(options.compiler),
+        ["package", "requirements", text.Copy(project)],
+        environment,
+        $process.DefaultOptions()
+    ) else error {
+        discard error
+        return failureResult<own collections.List<remoteRequirement>>(
+            .CompilerUnavailable,
+            "could not start compiler: " + options.compiler
+        )
+    }
+    if output.ExitCode != 0 {
+        return failureResult<own collections.List<remoteRequirement>>(
+            .CompilerFailed,
+            capturedFailureMessage(output, "package requirements failed")
+        )
+    }
+    const stdout = output.StdoutText() else {
+        return protocolFailure<own collections.List<remoteRequirement>>(
+            "compiler package requirement report is not text"
+        )
+    }
+    decodeRemoteRequirements(stdout)
+}
+
+fn compilerRemoteLock(options options) Result<own remoteLock, failure> {
+    const environment [0]String = []
+    const output = process.Run(
+        text.Copy(options.compiler),
+        ["package", "locked", text.Copy(options.project)],
+        environment,
+        $process.DefaultOptions()
+    ) else error {
+        discard error
+        return failureResult<own remoteLock>(
+            .CompilerUnavailable,
+            "could not start compiler: " + options.compiler
+        )
+    }
+    if output.ExitCode != 0 {
+        return failureResult<own remoteLock>(
+            .CompilerFailed,
+            capturedFailureMessage(output, "package lock inspection failed")
+        )
+    }
+    const stdout = output.StdoutText() else {
+        return protocolFailure<own remoteLock>(
+            "compiler package lock report is not text"
+        )
+    }
+    decodeRemoteLock(stdout)
+}
+
+fn activeRegistryURL(options options) Result<String, failure> {
+    if !text.IsEmpty(options.registry) return registryBase(options.registry)
+    const configured = environmentValue(
+        "FOUNDATION_REGISTRY_URL",
+        "http://127.0.0.1:8080"
+    ) else error {
+        return .Err(error)
+    }
+    registryBase(configured)
+}
+
+fn remoteRegistryRoot() Result<String, failure> {
+    const root = cacheRoot() else error {
+        return .Err(error)
+    }
+    const registry = path.Join(path.Join(root, "registry"), "foundation")
+    fs.CreateDirectory(registry) else {
+        return failureResult<String>(
+            .CacheUnavailable,
+            "could not create remote package cache"
+        )
+    }
+    .Ok(registry)
+}
+
+fn selectedVersionText(value String) Result<String, failure> {
+    var end = text.ByteLen(value)
+    while end > 0 {
+        const byte = protocolByte(value, end - 1)
+        if byte != 10 && byte != 13 break
+        end -= 1
+    }
+    const selected = protocolSlice(value, 0, end)
+    if text.IsEmpty(selected) || text.Contains(selected, "\n") ||
+        text.Contains(selected, "\r") {
+        return protocolFailure<String>("compiler selected an invalid package version")
+    }
+    .Ok(selected)
+}
+
+fn selectRemoteVersion(
+    options options,
+    requirement remoteRequirement,
+    $releases own collections.List<registryRelease>
+) Result<String, failure> {
+    var values = releases
+    if values.IsEmpty() {
+        return failureResult<String>(
+            .RegistryRejected,
+            "registry has no versions for " + requirement.name
+        )
+    }
+    const opened = process.Open(
+        text.Copy(options.compiler),
+        $process.DefaultOptions()
+    ) else error {
+        discard error
+        return failureResult<String>(
+            .CompilerUnavailable,
+            "could not start compiler: " + options.compiler
+        )
+    }
+    var command = opened
+    command.AddArgument("package") else error {
+        discard error
+        return protocolFailure<String>("could not prepare package version selection")
+    }
+    command.AddArgument("select") else error {
+        discard error
+        return protocolFailure<String>("could not prepare package version selection")
+    }
+    command.AddArgument(text.Copy(requirement.requirement)) else error {
+        discard error
+        return protocolFailure<String>("could not prepare package version selection")
+    }
+    while !values.IsEmpty() {
+        const selected = values.PopFront()
+        const release = match selected {
+            None: panic("registry release list invariant failed")
+            Some(value): value
+        }
+        if release.name != requirement.name {
+            return protocolFailure<String>("registry returned the wrong package name")
+        }
+        command.AddArgument(release.version) else error {
+            discard error
+            return protocolFailure<String>("could not prepare package version selection")
+        }
+    }
+    const output = command.Capture() else error {
+        discard error
+        return failureResult<String>(
+            .CompilerUnavailable,
+            "package version selection could not run"
+        )
+    }
+    if output.ExitCode != 0 {
+        return failureResult<String>(
+            .CompilerFailed,
+            capturedFailureMessage(output, "package version selection failed")
+        )
+    }
+    const stdout = output.StdoutText() else {
+        return protocolFailure<String>("compiler package version is not text")
+    }
+    selectedVersionText(stdout)
+}
+
+fn packageVersions(
+    base String,
+    name String
+) Result<own collections.List<registryRelease>, failure> {
+    const encoded = percentEncode(name) else error {
+        return .Err(error)
+    }
+    const source = fetchRegistryText(base, "/v1/packages/" + encoded, 200) else error {
+        return .Err(error)
+    }
+    decodeRegistryReleases(source)
+}
+
+fn cachedRegistryPackage(
+    options options,
+    base String,
+    root String,
+    name String,
+    version String
+) Result<String, failure> {
+    const destination = path.Join(path.Join(root, name), version)
+    const kind = fs.Kind(destination) else {
+        return failureResult<String>(
+            .CacheUnavailable,
+            "could not inspect remote package cache"
+        )
+    }
+    match kind {
+        Directory: {
+            const release = registryReleaseFor(base, name, version) else error {
+                return .Err(error)
+            }
+            verifyDownloadedPackage(options.compiler, destination, release) else error {
+                return .Err(error)
+            }
+            .Ok(destination)
+        }
+        Missing: {
+            const download = registryOptions {
+                command = .Download
+                project = ""
+                query = ""
+                name = text.Copy(name)
+                version = text.Copy(version)
+                output = text.Copy(destination)
+                registry = text.Copy(base)
+                compiler = text.Copy(options.compiler)
+                description = ""
+                repository = ""
+                license = ""
+            }
+            const result = downloadRegistry(download) else error {
+                const published = fs.Kind(destination) else {
+                    return .Err(error)
+                }
+                match published {
+                    Directory: {
+                        const release = registryReleaseFor(
+                            base,
+                            name,
+                            version
+                        ) else verificationError {
+                            discard error
+                            return .Err(verificationError)
+                        }
+                        verifyDownloadedPackage(
+                            options.compiler,
+                            destination,
+                            release
+                        ) else verificationError {
+                            discard error
+                            return .Err(verificationError)
+                        }
+                        discard error
+                        return .Ok(destination)
+                    }
+                    _: {
+                        return .Err(error)
+                    }
+                }
+            }
+            discard result
+            .Ok(destination)
+        }
+        _: failureResult<String>(
+            .CacheUnavailable,
+            "remote package cache entry is not a directory"
+        )
+    }
+}
+
+fn cachedLockedRegistryPackage(
+    options options,
+    base String,
+    root String,
+    locked lockedRemotePackage
+) Result<String, failure> {
+    const destination = path.Join(path.Join(root, locked.name), locked.version)
+    const kind = fs.Kind(destination) else {
+        return failureResult<String>(
+            .CacheUnavailable,
+            "could not inspect remote package cache"
+        )
+    }
+    match kind {
+        Directory: {
+            verifyLockedPackage(
+                options.compiler,
+                destination,
+                locked.name,
+                locked.version,
+                locked.digest
+            ) else error {
+                return .Err(error)
+            }
+            .Ok(destination)
+        }
+        Missing: {
+            const release = registryReleaseFor(
+                base,
+                locked.name,
+                locked.version
+            ) else error {
+                return .Err(error)
+            }
+            if release.digest != locked.digest {
+                return protocolFailure<String>(
+                    "registry release does not match the package lock"
+                )
+            }
+            const download = registryOptions {
+                command = .Download
+                project = ""
+                query = ""
+                name = text.Copy(locked.name)
+                version = text.Copy(locked.version)
+                output = text.Copy(destination)
+                registry = text.Copy(base)
+                compiler = text.Copy(options.compiler)
+                description = ""
+                repository = ""
+                license = ""
+            }
+            const downloaded = downloadRegistry(download) else error {
+                return .Err(error)
+            }
+            discard downloaded
+            .Ok(destination)
+        }
+        _: failureResult<String>(
+            .CacheUnavailable,
+            "remote package cache entry is not a directory"
+        )
+    }
+}
+
+fn rememberRemotePackage(
+    &seen collections.List<String>,
+    $key String
+) bool {
+    var restored = collections.NewList<String>()
+    var found = false
+    while !seen.IsEmpty() {
+        const selected = seen.PopFront()
+        const value = match selected {
+            None: panic("remote package set invariant failed")
+            Some(value): value
+        }
+        if value == key {
+            found = true
+        }
+        restored.PushFront($value)
+    }
+    while !restored.IsEmpty() {
+        const selected = restored.PopFront()
+        match selected {
+            None: panic("remote package set invariant failed")
+            Some(value): seen.PushFront($value)
+        }
+    }
+    if found {
+        discard key
+        return false
+    }
+    seen.PushFront($key)
+    true
+}
+
+fn appendRemoteRequirements(
+    &pending collections.List<remoteRequirement>,
+    $values own collections.List<remoteRequirement>
+) void {
+    var source = values
+    while !source.IsEmpty() {
+        const selected = source.PopFront()
+        match selected {
+            None: panic("remote requirement list invariant failed")
+            Some(value): pending.PushFront($value)
+        }
+    }
+}
+
+fn syncRemoteDependencies(options options) Result<Option<String>, failure> {
+    const initial = compilerRemoteRequirements(options, options.project) else error {
+        return .Err(error)
+    }
+    var pending = initial
+    if pending.IsEmpty() return .Ok(.None)
+    const base = activeRegistryURL(options) else error {
+        return .Err(error)
+    }
+    const root = remoteRegistryRoot() else error {
+        return .Err(error)
+    }
+    var seen = collections.NewList<String>()
+    var work u64 = 0
+    while !pending.IsEmpty() {
+        if work >= 4096 {
+            return protocolFailure<Option<String>>(
+                "remote package graph exceeds the work limit"
+            )
+        }
+        work += 1
+        const selected = pending.PopFront()
+        const requirement = match selected {
+            None: panic("remote requirement list invariant failed")
+            Some(value): value
+        }
+        if requirement.registry != "foundation" {
+            return failureResult<Option<String>>(
+                .RegistryRejected,
+                "registry identity is not configured: " + requirement.registry
+            )
+        }
+        const releases = packageVersions(base, requirement.name) else error {
+            return .Err(error)
+        }
+        const version = selectRemoteVersion(options, requirement, $releases) else error {
+            return .Err(error)
+        }
+        const key = requirement.name + "@" + version
+        if !rememberRemotePackage(&seen, $key) continue
+        const packageRoot = cachedRegistryPackage(
+            options,
+            base,
+            root,
+            requirement.name,
+            version
+        ) else error {
+            return .Err(error)
+        }
+        const dependencies = compilerRemoteRequirements(options, packageRoot) else error {
+            return .Err(error)
+        }
+        appendRemoteRequirements(&pending, $dependencies)
+    }
+    .Ok(.Some(root))
+}
+
+fn syncLockedDependencies(
+    options options,
+    $packages own collections.List<lockedRemotePackage>
+) Result<Option<String>, failure> {
+    var pending = packages
+    if pending.IsEmpty() return .Ok(.None)
+    const base = activeRegistryURL(options) else error {
+        return .Err(error)
+    }
+    const root = remoteRegistryRoot() else error {
+        return .Err(error)
+    }
+    while !pending.IsEmpty() {
+        const selected = pending.PopFront()
+        const locked = match selected {
+            None: panic("locked remote package list invariant failed")
+            Some(value): value
+        }
+        if locked.registry != "foundation" {
+            return failureResult<Option<String>>(
+                .RegistryRejected,
+                "registry identity is not configured: " + locked.registry
+            )
+        }
+        const cached = cachedLockedRegistryPackage(
+            options,
+            base,
+            root,
+            locked
+        ) else error {
+            return .Err(error)
+        }
+        discard cached
+    }
+    .Ok(.Some(root))
+}

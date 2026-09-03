@@ -3,7 +3,6 @@ package foundation.build
 import std.bytes
 import std.fs
 import std.path
-import std.process
 import std.text
 
 fn registryPackagePath(
@@ -29,6 +28,28 @@ fn fetchRegistryText(
         return .Err(error)
     }
     registryText($response, expected)
+}
+
+fn registryReleaseFor(
+    base String,
+    name String,
+    version String
+) Result<registryRelease, failure> {
+    const route = registryPackagePath(base, name, version) else error {
+        return .Err(error)
+    }
+    const source = fetchRegistryText("", route, 200) else error {
+        return .Err(error)
+    }
+    const release = decodeRegistryRelease(source) else error {
+        return .Err(error)
+    }
+    if release.name != name || release.version != version {
+        return protocolFailure<registryRelease>(
+            "registry returned the wrong package release"
+        )
+    }
+    .Ok(release)
 }
 
 fn registryFileContent(
@@ -136,64 +157,82 @@ fn populateRegistryDownload(
     .Ok
 }
 
+fn inspectDownloadedPackage(
+    compiler String,
+    project String
+) Result<snapshotReport, failure> {
+    const cache = cacheRoot() else error {
+        return .Err(error)
+    }
+    const verificationRoot = path.Join(cache, "verification")
+    fs.CreateDirectory(verificationRoot) else {
+        return failureResult<snapshotReport>(
+            .OutputUnavailable,
+            "could not create package verification root"
+        )
+    }
+    const verification = fs.CreateTempDirectory(
+        verificationRoot,
+        "pending-"
+    ) else {
+        return failureResult<snapshotReport>(
+            .OutputUnavailable,
+            "could not create package verification directory"
+        )
+    }
+    const options = registryOptions {
+        command = .Download
+        project = text.Copy(project)
+        query = ""
+        name = ""
+        version = ""
+        output = ""
+        registry = ""
+        compiler = text.Copy(compiler)
+        description = ""
+        repository = ""
+        license = ""
+    }
+    const report = snapshotPackage(options, verification) else error {
+        discard fs.RemoveTree(verification, 16384, 128)
+        return .Err(error)
+    }
+    fs.RemoveTree(verification, 16384, 128) else {
+        return failureResult<snapshotReport>(
+            .OutputUnavailable,
+            "could not remove package verification directory"
+        )
+    }
+    .Ok(report)
+}
+
 fn verifyDownloadedPackage(
     compiler String,
     project String,
     expected registryRelease
 ) Result<void, failure> {
-    const environment [0]String = []
-    const parent = path.Parent(project)
-    const verification = fs.CreateTempDirectory(parent, ".foundation-verify-") else {
-        return failureResult<void>(
-            .OutputUnavailable,
-            "could not create package verification directory"
-        )
-    }
-    const snapshot = path.Join(verification, "package")
-    const output = process.Run(
-        text.Copy(compiler),
-        [
-            "package",
-            "snapshot",
-            text.Copy(project),
-            "-o",
-            text.Copy(snapshot)
-        ],
-        environment,
-        $process.DefaultOptions()
-    ) else error {
-        discard error
-        discard fs.RemoveTree(verification, 16384, 128)
-        return failureResult<void>(
-            .CompilerUnavailable,
-            "could not start compiler: " + compiler
-        )
-    }
-    if output.ExitCode != 0 {
-        discard fs.RemoveTree(verification, 16384, 128)
-        return failureResult<void>(
-            .CompilerFailed,
-            capturedFailureMessage(output, "downloaded package failed verification")
-        )
-    }
-    const stdout = output.StdoutText() else {
-        discard fs.RemoveTree(verification, 16384, 128)
-        return protocolFailure<void>("compiler snapshot report is not text")
-    }
-    const report = decodeSnapshotReport(stdout) else error {
-        discard fs.RemoveTree(verification, 16384, 128)
+    const report = inspectDownloadedPackage(compiler, project) else error {
         return .Err(error)
     }
     if report.name != expected.name || report.version != expected.version ||
         report.digest != expected.digest || report.files != expected.files {
-        discard fs.RemoveTree(verification, 16384, 128)
         return protocolFailure<void>("downloaded package digest does not match release")
     }
-    fs.RemoveTree(verification, 16384, 128) else {
-        return failureResult<void>(
-            .OutputUnavailable,
-            "could not remove package verification directory"
-        )
+    .Ok
+}
+
+fn verifyLockedPackage(
+    compiler String,
+    project String,
+    name String,
+    version String,
+    digest String
+) Result<void, failure> {
+    const report = inspectDownloadedPackage(compiler, project) else error {
+        return .Err(error)
+    }
+    if report.name != name || report.version != version || report.digest != digest {
+        return protocolFailure<void>("cached package does not match the lock")
     }
     .Ok
 }
@@ -205,14 +244,12 @@ fn downloadRegistry(options registryOptions) Result<String, failure> {
     const route = registryPackagePath(base, options.name, options.version) else error {
         return .Err(error)
     }
-    const releaseSource = fetchRegistryText("", route, 200) else error {
+    const release = registryReleaseFor(
+        base,
+        options.name,
+        options.version
+    ) else error {
         return .Err(error)
-    }
-    const release = decodeRegistryRelease(releaseSource) else error {
-        return .Err(error)
-    }
-    if release.name != options.name || release.version != options.version {
-        return protocolFailure<String>("registry returned the wrong package release")
     }
     const files = fetchRegistryText("", route + "/files", 200) else error {
         return .Err(error)
@@ -259,12 +296,43 @@ fn downloadRegistry(options registryOptions) Result<String, failure> {
         discard fs.RemoveTree(temporary, 16384, 128)
         return .Err(error)
     }
-    fs.Rename(temporary, options.output) else {
-        discard fs.RemoveTree(temporary, 16384, 128)
-        return failureResult<String>(
-            .OutputUnavailable,
-            "could not publish downloaded package"
-        )
+    match fs.Rename(temporary, options.output) {
+        Ok: {}
+        Err(error): {
+            discard error
+            const published = fs.Kind(options.output) else {
+                discard fs.RemoveTree(temporary, 16384, 128)
+                return failureResult<String>(
+                    .OutputUnavailable,
+                    "could not inspect concurrently downloaded package"
+                )
+            }
+            match published {
+                Directory: {
+                    verifyDownloadedPackage(
+                        options.compiler,
+                        options.output,
+                        release
+                    ) else error {
+                        discard fs.RemoveTree(temporary, 16384, 128)
+                        return .Err(error)
+                    }
+                }
+                _: {
+                    discard fs.RemoveTree(temporary, 16384, 128)
+                    return failureResult<String>(
+                        .OutputUnavailable,
+                        "could not publish downloaded package"
+                    )
+                }
+            }
+            fs.RemoveTree(temporary, 16384, 128) else {
+                return failureResult<String>(
+                    .OutputUnavailable,
+                    "could not remove concurrent package download"
+                )
+            }
+        }
     }
     .Ok("downloaded " + options.name + " " + options.version + " to " + options.output)
 }

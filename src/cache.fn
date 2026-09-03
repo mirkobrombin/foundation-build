@@ -1,0 +1,210 @@
+package foundation.build
+
+import std.env
+import std.fs
+import std.path
+import std.text
+
+fn cacheRoot() Result<String, failure> {
+    const configured = env.Get("FOUNDATION_BUILD_CACHE") else error {
+        discard error
+        return .Err(failure {
+            kind = .CacheUnavailable
+            message = "could not read FOUNDATION_BUILD_CACHE"
+        })
+    }
+    match configured {
+        Some(value): {
+            return .Ok(value)
+        }
+        None: {}
+    }
+    const home = env.Home() else error {
+        discard error
+        return .Err(failure {
+            kind = .CacheUnavailable
+            message = "could not find the user home directory"
+        })
+    }
+    match home {
+        None: .Err(failure {
+            kind = .CacheUnavailable
+            message = "could not find the user home directory"
+        })
+        Some(value): .Ok(path.Join(path.Join(value, ".cache"), "foundation/build"))
+    }
+}
+
+fn cacheByteAt(value String, index u64) u64 {
+    const result = text.ByteAt(value, index) else error {
+        discard error
+        panic("output path boundary is invalid")
+    }
+    result
+}
+
+fn outputDirectory(value String) String {
+    var offset = text.ByteLen(value)
+    while offset > 0 {
+        const byte = cacheByteAt(value, offset - 1)
+        if byte == 47 || byte == 92 {
+            if offset == 1 {
+                const root = text.Slice(value, 0, 1) else error {
+                    discard error
+                    panic("output path boundary is invalid")
+                }
+                return root
+            }
+            const parent = text.Slice(value, 0, offset - 1) else error {
+                discard error
+                panic("output path boundary is invalid")
+            }
+            return parent
+        }
+        offset -= 1
+    }
+    "."
+}
+
+fn publishOutput(source String, destination String) Result<void, failure> {
+    const directory = outputDirectory(destination)
+    fs.CreateDirectory(directory) else error {
+        discard error
+        return .Err(failure {
+            kind = .OutputUnavailable
+            message = "could not create output directory: " + directory
+        })
+    }
+    const pending = destination + ".pending"
+    match fs.Kind(pending) {
+        Ok(kind): match kind {
+            Missing: {}
+            File: {
+                discard fs.RemoveFile(pending)
+            }
+            _: {
+                return .Err(failure {
+                    kind = .OutputUnavailable
+                    message = "pending output path is not a regular file: " + pending
+                })
+            }
+        }
+        Err(error): {
+            discard error
+            return .Err(failure {
+                kind = .OutputUnavailable
+                message = "could not inspect pending output: " + pending
+            })
+        }
+    }
+    fs.CopyFile(source, pending) else error {
+        discard error
+        return .Err(failure {
+            kind = .OutputUnavailable
+            message = "could not write build output: " + destination
+        })
+    }
+    fs.Replace(pending, destination) else error {
+        discard error
+        discard fs.RemoveFile(pending)
+        return .Err(failure {
+            kind = .OutputUnavailable
+            message = "could not publish build output: " + destination
+        })
+    }
+    fs.SetExecutable(destination, true) else error {
+        discard error
+        return .Err(failure {
+            kind = .OutputUnavailable
+            message = "could not mark build output executable: " + destination
+        })
+    }
+    .Ok
+}
+
+fn verifyCachedArtifact(artifact String, digestPath String) Result<void, failure> {
+    const expected = fs.ReadTextSync(digestPath, 128) else error {
+        discard error
+        return .Err(failure {
+            kind = .CacheUnavailable
+            message = "cached artifact digest is missing"
+        })
+    }
+    const actual = digestFile(artifact) else error {
+        return .Err(error)
+    }
+    if actual != expected {
+        return .Err(failure {
+            kind = .CacheUnavailable
+            message = "cached artifact digest does not match"
+        })
+    }
+    .Ok
+}
+
+fn buildWithCache(options options, key String) Result<bool, failure> {
+    const root = cacheRoot() else error {
+        return .Err(error)
+    }
+    fs.CreateDirectory(root) else error {
+        discard error
+        return failureResult<bool>(.CacheUnavailable, "could not create cache directory")
+    }
+    const entry = path.Join(root, key)
+    const artifact = path.Join(entry, "artifact")
+    const digestPath = path.Join(entry, "digest")
+    const cached = fs.Kind(artifact) else error {
+        discard error
+        return failureResult<bool>(.CacheUnavailable, "could not inspect cache entry")
+    }
+    match cached {
+        File: {
+            verifyCachedArtifact(artifact, digestPath) else error {
+                return .Err(error)
+            }
+            publishOutput(artifact, options.output) else error {
+                return .Err(error)
+            }
+            return .Ok(true)
+        }
+        Missing: {}
+        _: {
+            return failureResult<bool>(.CacheUnavailable, "cache artifact is not a regular file")
+        }
+    }
+
+    const temporary = fs.CreateTempDirectory(root, "pending-") else error {
+        discard error
+        return failureResult<bool>(.CacheUnavailable, "could not create temporary cache entry")
+    }
+    const temporaryArtifact = path.Join(temporary, "artifact")
+    runCompiler(options, temporaryArtifact) else error {
+        discard fs.RemoveTree(temporary, 32, 4)
+        return .Err(error)
+    }
+    const artifactDigest = digestFile(temporaryArtifact) else error {
+        discard fs.RemoveTree(temporary, 32, 4)
+        return .Err(error)
+    }
+    fs.WriteTextAtomic(path.Join(temporary, "digest"), artifactDigest, 128) else error {
+        discard error
+        discard fs.RemoveTree(temporary, 32, 4)
+        return failureResult<bool>(.CacheUnavailable, "could not record artifact digest")
+    }
+    match fs.Rename(temporary, entry) {
+        Ok: {}
+        Err(error): match error {
+            AlreadyExists: {
+                discard fs.RemoveTree(temporary, 32, 4)
+            }
+            _: {
+                discard fs.RemoveTree(temporary, 32, 4)
+                return failureResult<bool>(.CacheUnavailable, "could not publish cache entry")
+            }
+        }
+    }
+    publishOutput(artifact, options.output) else error {
+        return .Err(error)
+    }
+    .Ok(false)
+}

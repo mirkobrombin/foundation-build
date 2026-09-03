@@ -1,0 +1,142 @@
+package foundation.build
+
+import std.bytes
+import std.fs
+import std.text
+
+fn ignoredPath(value String) bool {
+    value == ".git" || text.StartsWith(value, ".git/") ||
+        value == ".foundation" || text.StartsWith(value, ".foundation/") ||
+        value == "build" || text.StartsWith(value, "build/")
+}
+
+fn writeDigestText(&digest bytes.Sha256, value String) Result<void, failure> {
+    digest.WriteText(value) else error {
+        discard error
+        return failureResult<void>(.InvalidSource, "could not hash project metadata")
+    }
+    .Ok
+}
+
+fn digestProject(project String, compilerVersion String) Result<String, failure> {
+    const opened = fs.OpenTree(project, 100000, 4096) else error {
+        discard error
+        return .Err(failure {
+            kind = .InvalidProject
+            message = "could not enumerate project: " + project
+        })
+    }
+    var tree = opened
+    var digest = bytes.NewSha256()
+    writeDigestText(&digest, "foundation-build/v1\n") else error {
+        return .Err(error)
+    }
+    writeDigestText(&digest, compilerVersion + "\n") else error {
+        return .Err(error)
+    }
+
+    while true {
+        const next = tree.Next() else error {
+            discard error
+            return .Err(failure {
+                kind = .InvalidSource
+                message = "could not read project tree"
+            })
+        }
+        match next {
+            None: {
+                break
+            }
+            Some(entry): {
+                if ignoredPath(entry.Path) continue
+                match entry.Kind {
+                    Directory: {
+                        writeDigestText(&digest, "d\n" + entry.Path + "\n") else error {
+                            return .Err(error)
+                        }
+                    }
+                    File: {
+                        writeDigestText(&digest, "f\n" + entry.Path + "\n") else error {
+                            return .Err(error)
+                        }
+                        const contents = tree.ReadFile(entry.Path, 268435456) else error {
+                            discard error
+                            return .Err(failure {
+                                kind = .InvalidSource
+                                message = "could not read source: " + entry.Path
+                            })
+                        }
+                        digest.WriteBytes(contents) else error {
+                            discard error
+                            return .Err(failure {
+                                kind = .InvalidSource
+                                message = "could not hash source: " + entry.Path
+                            })
+                        }
+                    }
+                    SymbolicLink: {
+                        return .Err(failure {
+                            kind = .InvalidSource
+                            message = "symbolic links are not accepted: " + entry.Path
+                        })
+                    }
+                    Other: {
+                        return .Err(failure {
+                            kind = .InvalidSource
+                            message = "unsupported project entry: " + entry.Path
+                        })
+                    }
+                }
+            }
+        }
+    }
+    discard tree.Close()
+    const result = digest.Finish() else error {
+        discard error
+        return .Err(failure {
+            kind = .InvalidSource
+            message = "could not finish project digest"
+        })
+    }
+    const encoded = bytes.EncodeBase64URL(result) else error {
+        discard error
+        return .Err(failure {
+            kind = .InvalidSource
+            message = "could not encode project digest"
+        })
+    }
+    .Ok(encoded)
+}
+
+fn digestFile(filePath String) Result<String, failure> {
+    const contents = fs.ReadBytesSync(filePath, 1073741824) else error {
+        discard error
+        return .Err(failure {
+            kind = .CacheUnavailable
+            message = "could not read cached artifact"
+        })
+    }
+    var digest = bytes.NewSha256()
+    digest.WriteBytes(contents) else error {
+        discard error
+        return .Err(failure {
+            kind = .CacheUnavailable
+            message = "could not hash cached artifact"
+        })
+    }
+    const result = digest.Finish() else error {
+        discard error
+        return .Err(failure {
+            kind = .CacheUnavailable
+            message = "could not finish artifact digest"
+        })
+    }
+    const encoded = bytes.EncodeBase64URL(result) else error {
+        discard error
+        return .Err(failure {
+            kind = .CacheUnavailable
+            message = "could not encode artifact digest"
+        })
+    }
+    .Ok(encoded)
+}

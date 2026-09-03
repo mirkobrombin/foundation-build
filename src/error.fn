@@ -1,0 +1,22 @@
+package foundation.build
+
+import std.text
+
+enum buildError {
+    InvalidArguments
+    InvalidProject
+    InvalidSource
+    CacheUnavailable
+    CompilerUnavailable
+    CompilerFailed
+    OutputUnavailable
+}
+
+struct failure {
+    kind buildError
+    message String
+}
+
+fn failureResult<T>(kind buildError, message String) Result<T, failure> {
+    .Err(failure { kind = kind message = text.Copy(message) })
+}

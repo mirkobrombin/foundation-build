@@ -1,0 +1,127 @@
+package foundation.build
+
+import std.text
+
+enum commandKind {
+    Build
+    Check
+    Test
+}
+
+struct options {
+    command commandKind
+    project String
+    output String
+    compiler String
+    backend String
+    cache bool
+}
+
+fn defaultOptions() own options {
+    own options {
+        command = .Build
+        project = "."
+        output = "build/foundation/app"
+        compiler = "foundationc"
+        backend = "llvm"
+        cache = true
+    }
+}
+
+fn argument(args [String], index usize) String {
+    text.Copy(args[index])
+}
+
+fn parseCommand(value String) Option<commandKind> {
+    if value == "build" return .Some(.Build)
+    if value == "check" return .Some(.Check)
+    if value == "test" return .Some(.Test)
+    .None
+}
+
+fn parseOptions(args [String]) Result<own options, failure> {
+    if len(args) == 0 {
+        return .Err(failure {
+            kind = .InvalidArguments
+            message = "expected build, check, or test"
+        })
+    }
+    var result = defaultOptions()
+    result.command = match parseCommand(args[0]) {
+        None: {
+            return .Err(failure {
+                kind = .InvalidArguments
+                message = "unknown command: " + args[0]
+            })
+        }
+        Some(command): command
+    }
+
+    var index usize = 1
+    var projectSeen = false
+    while index < len(args) {
+        const value = argument(args, index)
+        if value == "--no-cache" {
+            result.cache = false
+            index += 1
+            continue
+        }
+        if value == "-o" || value == "--output" {
+            if index + 1 >= len(args) {
+                return .Err(failure {
+                    kind = .InvalidArguments
+                    message = value + " requires a path"
+                })
+            }
+            result.output = argument(args, index + 1)
+            index += 2
+            continue
+        }
+        if value == "--compiler" {
+            if index + 1 >= len(args) {
+                return .Err(failure {
+                    kind = .InvalidArguments
+                    message = "--compiler requires a path"
+                })
+            }
+            result.compiler = argument(args, index + 1)
+            index += 2
+            continue
+        }
+        if value == "--backend" {
+            if index + 1 >= len(args) {
+                return .Err(failure {
+                    kind = .InvalidArguments
+                    message = "--backend requires llvm or c"
+                })
+            }
+            const backend = argument(args, index + 1)
+            if backend != "llvm" && backend != "c" {
+                return .Err(failure {
+                    kind = .InvalidArguments
+                    message = "unsupported backend: " + backend
+                })
+            }
+            result.backend = backend
+            index += 2
+            continue
+        }
+        if text.StartsWith(value, "-") {
+            return .Err(failure {
+                kind = .InvalidArguments
+                message = "unknown option: " + value
+            })
+        }
+        if projectSeen {
+            return .Err(failure {
+                kind = .InvalidArguments
+                message = "only one project path is accepted"
+            })
+        }
+        result.project = value
+        projectSeen = true
+        index += 1
+    }
+
+    .Ok(result)
+}

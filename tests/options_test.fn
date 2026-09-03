@@ -1,0 +1,63 @@
+package foundation.build
+
+test "build options keep stable defaults" {
+    const parsed = parseOptions(["build"]) else error {
+        fail(error.message)
+    }
+    match parsed.command {
+        Build: {}
+        _: fail("expected build command")
+    }
+    expect(parsed.project == ".")
+    expect(parsed.output == "build/foundation/app")
+    expect(parsed.compiler == "foundationc")
+    expect(parsed.backend == "llvm")
+    expect(parsed.cache)
+}
+
+test "build options accept one explicit project" {
+    const parsed = parseOptions([
+            "build",
+            "sample",
+            "-o",
+            "out/sample",
+            "--backend",
+            "c",
+            "--compiler",
+            "/sdk/foundationc",
+            "--no-cache"
+        ]) else error {
+        fail(error.message)
+    }
+    expect(parsed.project == "sample")
+    expect(parsed.output == "out/sample")
+    expect(parsed.compiler == "/sdk/foundationc")
+    expect(parsed.backend == "c")
+    expect(!parsed.cache)
+}
+
+test "unknown options are rejected" {
+    match parseOptions(["build", "--unknown"]) {
+        Ok(value): {
+            discard value
+            fail("expected invalid arguments")
+        }
+        Err(error): match error.kind {
+            InvalidArguments: {}
+            _: fail("expected invalid arguments")
+        }
+    }
+}
+
+test "cache exclusions do not hide ordinary source" {
+    expect(ignoredPath(".git"))
+    expect(ignoredPath(".foundation/cache"))
+    expect(ignoredPath("build/output"))
+    expect(!ignoredPath("src/build.fn"))
+}
+
+test "output paths create only their parent directory" {
+    expect(outputDirectory("app") == ".")
+    expect(outputDirectory("build/app") == "build")
+    expect(outputDirectory("/tmp/app") == "/tmp")
+}

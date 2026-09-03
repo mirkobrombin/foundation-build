@@ -1,0 +1,146 @@
+package foundation.build
+
+import std.io
+import std.process
+import std.text
+
+fn compilerVersion(compiler String) Result<String, failure> {
+    const environment [0]String = []
+    const output = process.Run(
+        text.Copy(compiler),
+        ["version"],
+        environment,
+        $process.DefaultOptions()
+    ) else error {
+        discard error
+        return .Err(failure {
+            kind = .CompilerUnavailable
+            message = "could not start compiler: " + compiler
+        })
+    }
+    if output.ExitCode != 0 {
+        discard io.WriteStderrBytes(output.Stderr)
+        return .Err(failure {
+            kind = .CompilerFailed
+            message = "compiler version command failed"
+        })
+    }
+    const stdout = output.StdoutText() else error {
+        discard error
+        return .Err(failure {
+            kind = .CompilerFailed
+            message = "compiler returned invalid version text"
+        })
+    }
+    .Ok(stdout)
+}
+
+fn runCompiler(options options, outputPath String) Result<void, failure> {
+    const environment [0]String = []
+    const arguments = [
+        "build",
+        text.Copy(options.project),
+        "-o",
+        text.Copy(outputPath),
+        "--backend",
+        text.Copy(options.backend)
+    ]
+    const output = process.Run(
+        text.Copy(options.compiler),
+        arguments,
+        environment,
+        $process.DefaultOptions()
+    ) else error {
+        discard error
+        return .Err(failure {
+            kind = .CompilerUnavailable
+            message = "could not start compiler: " + options.compiler
+        })
+    }
+    discard io.WriteStdoutBytes(output.Stdout)
+    discard io.WriteStderrBytes(output.Stderr)
+    if output.ExitCode != 0 {
+        return .Err(failure {
+            kind = .CompilerFailed
+            message = "compiler exited with a failure"
+        })
+    }
+    .Ok
+}
+
+fn runCompilerCommand(options options, command String) Result<void, failure> {
+    const environment [0]String = []
+    const output = if command == "check" {
+        process.Run(
+            text.Copy(options.compiler),
+            [text.Copy(command), text.Copy(options.project)],
+            environment,
+            $process.DefaultOptions()
+        )
+    } else {
+        process.Run(
+            text.Copy(options.compiler),
+            [
+                text.Copy(command),
+                text.Copy(options.project),
+                "--backend",
+                text.Copy(options.backend)
+            ],
+            environment,
+            $process.DefaultOptions()
+        )
+    } else error {
+        discard error
+        return .Err(failure {
+            kind = .CompilerUnavailable
+            message = "could not start compiler: " + options.compiler
+        })
+    }
+    discard io.WriteStdoutBytes(output.Stdout)
+    discard io.WriteStderrBytes(output.Stderr)
+    if output.ExitCode != 0 {
+        return .Err(failure {
+            kind = .CompilerFailed
+            message = "compiler exited with a failure"
+        })
+    }
+    .Ok
+}
+
+fn runPackageCommand(options options, command String) Result<void, failure> {
+    const environment [0]String = []
+    const output = process.Run(
+        text.Copy(options.compiler),
+        ["package", text.Copy(command), text.Copy(options.project)],
+        environment,
+        $process.DefaultOptions()
+    ) else error {
+        discard error
+        return .Err(failure {
+            kind = .CompilerUnavailable
+            message = "could not start compiler: " + options.compiler
+        })
+    }
+    discard io.WriteStdoutBytes(output.Stdout)
+    discard io.WriteStderrBytes(output.Stderr)
+    if output.ExitCode != 0 {
+        return .Err(failure {
+            kind = .CompilerFailed
+            message = "package " + command + " failed"
+        })
+    }
+    .Ok
+}
+
+fn prepareProject(options options) Result<void, failure> {
+    runPackageCommand(options, "resolve") else error {
+        return .Err(error)
+    }
+    runPackageCommand(options, "fetch") else error {
+        return .Err(error)
+    }
+    runPackageCommand(options, "verify") else error {
+        return .Err(error)
+    }
+    .Ok
+}

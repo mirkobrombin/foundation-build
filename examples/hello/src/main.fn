@@ -1,0 +1,6 @@
+package foundation.build.example.hello
+
+fn main() i32 {
+    print("built by Foundation")
+    0
+}

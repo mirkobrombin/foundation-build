@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Checkout Foundation Lang
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: mirkobrombin/foundation-lang
+          ref: 95a843e755e916a495cd9f228c07c47d5ae32dad
+          path: toolchain
+          persist-credentials: false
+
+      - name: Install LLVM 21
+        run: |
+          wget -qO "$RUNNER_TEMP/llvm.sh" https://apt.llvm.org/llvm.sh
+          chmod +x "$RUNNER_TEMP/llvm.sh"
+          sudo "$RUNNER_TEMP/llvm.sh" 21
+          sudo apt-get install --no-install-recommends -y llvm-21-dev
+
+      - name: Build Foundation compiler
+        run: |
+          cmake -S toolchain -B toolchain/build -G Ninja \
+            -DLLVM_DIR=/usr/lib/llvm-21/lib/cmake/llvm
+          cmake --build toolchain/build --target foundationc --parallel 3
+
+      - name: Verify source
+        run: |
+          toolchain/build/foundationc imports --check .
+          toolchain/build/foundationc format --check .
+          toolchain/build/foundationc check .
+          toolchain/build/foundationc lint .
+          toolchain/build/foundationc test .
+
+      - name: Verify build and cache
+        env:
+          FOUNDATION_BUILD_CACHE: ${{ runner.temp }}/foundation-build-cache
+        run: |
+          mkdir -p build
+          toolchain/build/foundationc build . -o build/foundation
+          build/foundation build examples/hello -o build/hello \
+            --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc"
+          test "$(build/hello)" = "built by Foundation"
+          test "$(build/foundation build examples/hello -o build/hello \
+            --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc" | tail -n 1)" \
+            = "cached build/hello"

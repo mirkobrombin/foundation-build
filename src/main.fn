@@ -1,0 +1,70 @@
+package foundation.build
+
+import std.io
+
+fn usage() String {
+    "usage:\n" +
+        "  foundation build [project] [-o output] [--backend llvm|c] " +
+        "[--compiler path] [--no-cache]\n" +
+        "  foundation check [project] [--compiler path]\n" +
+        "  foundation test [project] [--backend llvm|c] [--compiler path]\n"
+}
+
+fn printFailure(value failure) void {
+    discard io.WriteStderrText("foundation: " + value.message + "\n")
+}
+
+fn buildProject(options options) Result<void, failure> {
+    prepareProject(options) else error {
+        return .Err(error)
+    }
+    if !options.cache {
+        runCompiler(options, options.output) else error {
+            return .Err(error)
+        }
+        return .Ok
+    }
+    const version = compilerVersion(options.compiler) else error {
+        return .Err(error)
+    }
+    const key = digestProject(options.project, version) else error {
+        return .Err(error)
+    }
+    const cached = buildWithCache(options, key) else error {
+        return .Err(error)
+    }
+    const state = if cached { "cached" } else { "built" }
+    discard io.WriteStdoutText(state + " " + options.output + "\n")
+    .Ok
+}
+
+fn execute(options options) Result<void, failure> {
+    match options.command {
+        Build: buildProject(options)
+        Check: {
+            prepareProject(options) else error {
+                return .Err(error)
+            }
+            runCompilerCommand(options, "check")
+        }
+        Test: {
+            prepareProject(options) else error {
+                return .Err(error)
+            }
+            runCompilerCommand(options, "test")
+        }
+    }
+}
+
+fn main(args [String]) i32 {
+    const parsed = parseOptions(args) else error {
+        printFailure(error)
+        discard io.WriteStderrText(usage())
+        return 2
+    }
+    execute(parsed) else error {
+        printFailure(error)
+        return 1
+    }
+    0
+}

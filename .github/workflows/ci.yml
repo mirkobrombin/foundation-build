@@ -28,7 +28,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: mirkobrombin/foundation-lang
-          ref: 95a843e755e916a495cd9f228c07c47d5ae32dad
+          ref: 6c7049b94759bcf68f95e420be2cc8e168c618a6
           path: toolchain
           persist-credentials: false
 
@@ -67,6 +67,20 @@ jobs:
           test "$(build/foundation build examples/hello -o build/hello \
             --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc" | tail -n 1)" \
             = "cached build/hello"
+          build/foundation build examples/hello -o build/repro --no-cache \
+            --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc"
+          cp build/repro build/repro-first
+          build/foundation build examples/hello -o build/repro --no-cache \
+            --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc"
+          if ! cmp build/repro-first build/repro; then
+            shasum -a 256 build/repro-first build/repro
+            cmp -l build/repro-first build/repro | head -n 32 || true
+            otool -l build/repro-first | grep -A 8 -E 'LC_UUID|LC_CODE_SIGNATURE' || true
+            otool -l build/repro | grep -A 8 -E 'LC_UUID|LC_CODE_SIGNATURE' || true
+            codesign -dvvv build/repro-first 2>&1 || true
+            codesign -dvvv build/repro 2>&1 || true
+            exit 1
+          fi
           build/foundation package inspect examples/hello \
             --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc"
           build/foundation package init "$RUNNER_TEMP/foundation-package" \
@@ -91,3 +105,204 @@ jobs:
             --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc"
           test "$("$RUNNER_TEMP/foundation-install/bin/alpha")" = "alpha"
           test "$("$RUNNER_TEMP/foundation-install/bin/zeta")" = "zeta"
+
+  macos:
+    name: macOS
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: source
+          persist-credentials: false
+
+      - name: Checkout Foundation Lang
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: mirkobrombin/foundation-lang
+          ref: 6c7049b94759bcf68f95e420be2cc8e168c618a6
+          path: toolchain
+          persist-credentials: false
+
+      - name: Install LLVM 21
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+        run: |
+          brew install llvm@21 lld@21
+          echo "$(brew --prefix llvm@21)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix lld@21)/bin" >> "$GITHUB_PATH"
+
+      - name: Build Foundation compiler
+        run: |
+          cmake -S toolchain -B toolchain/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DLLVM_DIR="$(brew --prefix llvm@21)/lib/cmake/llvm"
+          cmake --build toolchain/build --target foundationc --parallel 3
+
+      - name: Prepare package locks
+        working-directory: source
+        run: |
+          for project in . examples/hello examples/workspace/alpha examples/workspace/zeta; do
+            ../toolchain/build/foundationc package resolve "$project" --target macos
+          done
+
+      - name: Verify source
+        working-directory: source
+        run: |
+          ../toolchain/build/foundationc imports --check .
+          ../toolchain/build/foundationc format --check .
+          ../toolchain/build/foundationc check .
+          ../toolchain/build/foundationc lint .
+          ../toolchain/build/foundationc test .
+
+      - name: Verify workflows
+        working-directory: source
+        env:
+          FOUNDATION_BUILD_CACHE: ${{ runner.temp }}/foundation-build-cache
+        run: |
+          mkdir -p build
+          ../toolchain/build/foundationc build . -o build/foundation
+          build/foundation build examples/hello -o build/hello \
+            --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc"
+          test "$(build/hello)" = "built by Foundation"
+          build/foundation build examples/hello -o build/repro --no-cache \
+            --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc"
+          cp build/repro build/repro-first
+          build/foundation build examples/hello -o build/repro --no-cache \
+            --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc"
+          if ! cmp build/repro-first build/repro; then
+            shasum -a 256 build/repro-first build/repro
+            cmp -l build/repro-first build/repro | head -n 32 || true
+            otool -l build/repro-first | grep -A 8 -E 'LC_UUID|LC_CODE_SIGNATURE' || true
+            otool -l build/repro | grep -A 8 -E 'LC_UUID|LC_CODE_SIGNATURE' || true
+            codesign -dvvv build/repro-first 2>&1 || true
+            codesign -dvvv build/repro 2>&1 || true
+            exit 1
+          fi
+          build/foundation package inspect examples/hello \
+            --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc"
+          build/foundation build examples/workspace -o build/workspace --jobs 2 \
+            --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc"
+          test "$(build/workspace/alpha)" = "alpha"
+          test "$(build/workspace/zeta)" = "zeta"
+          build/foundation install examples/workspace --jobs 2 \
+            --prefix "$RUNNER_TEMP/foundation-install" \
+            --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc"
+          test "$("$RUNNER_TEMP/foundation-install/bin/alpha")" = "alpha"
+          test "$("$RUNNER_TEMP/foundation-install/bin/zeta")" = "zeta"
+
+  windows:
+    name: Windows
+    runs-on: windows-2025
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: source
+          persist-credentials: false
+
+      - name: Checkout Foundation Lang
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: mirkobrombin/foundation-lang
+          ref: 6c7049b94759bcf68f95e420be2cc8e168c618a6
+          path: toolchain
+          persist-credentials: false
+
+      - name: Install LLVM 21
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP "llvm-21.1.8-windows.tar.xz"
+          $root = Join-Path $env:RUNNER_TEMP "llvm-21.1.8"
+          Invoke-WebRequest -Uri https://github.com/llvm/llvm-project/releases/download/llvmorg-21.1.8/clang%2Bllvm-21.1.8-x86_64-pc-windows-msvc.tar.xz -OutFile $archive
+          $digest = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($digest -ne "749d22f565fcd5718dbed06512572d0e5353b502c03fe1f7f17ee8b8aca21a47") {
+            throw "LLVM archive checksum mismatch"
+          }
+          New-Item -ItemType Directory -Force $root | Out-Null
+          tar -xJf $archive -C $root --strip-components=1
+          "LLVM_DIR=$root\lib\cmake\llvm" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "$root\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Build Foundation compiler
+        shell: pwsh
+        run: |
+          cmake -S toolchain -B toolchain/build -A x64 "-DLLVM_DIR=$env:LLVM_DIR"
+          cmake --build toolchain/build --config Release --target foundationc
+
+      - name: Activate MSVC environment
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $visualStudio = & $vswhere -latest -products * -property installationPath
+          $developerCommand = Join-Path $visualStudio "Common7\Tools\VsDevCmd.bat"
+          $environmentFile = Join-Path $env:RUNNER_TEMP "msvc-environment.txt"
+          cmd /d /s /c "`"$developerCommand`" -arch=x64 >nul && set > `"$environmentFile`""
+          Get-Content $environmentFile | ForEach-Object {
+            if ($_ -match '^([^=][^=]*)=(.*)$') {
+              "$($matches[1])=$($matches[2])" | Out-File `
+                -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            }
+          }
+
+      - name: Prepare package locks
+        working-directory: source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $compiler = "$env:GITHUB_WORKSPACE\toolchain\build\Release\foundationc.exe"
+          foreach ($project in ".", "examples/hello", "examples/workspace/alpha", "examples/workspace/zeta") {
+            & $compiler package resolve $project --target windows
+          }
+
+      - name: Verify source
+        working-directory: source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $compiler = "$env:GITHUB_WORKSPACE\toolchain\build\Release\foundationc.exe"
+          & $compiler imports --check .
+          & $compiler format --check .
+          & $compiler check .
+          & $compiler lint .
+          & $compiler test .
+
+      - name: Verify workflows
+        working-directory: source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $compiler = "$env:GITHUB_WORKSPACE\toolchain\build\Release\foundationc.exe"
+          $foundation = "$env:GITHUB_WORKSPACE\source\build\foundation.exe"
+          $env:FOUNDATION_BUILD_CACHE = "$env:RUNNER_TEMP\foundation-build-cache"
+          New-Item -ItemType Directory -Force build | Out-Null
+          & $compiler build . -o build/foundation.exe
+          & $foundation build examples/hello -o build/hello.exe --compiler $compiler
+          if ((& build/hello.exe) -ne "built by Foundation") {
+            throw "hello output mismatch"
+          }
+          & $foundation build examples/hello -o build/repro.exe --no-cache --compiler $compiler
+          Copy-Item build/repro.exe build/repro-first.exe
+          & $foundation build examples/hello -o build/repro.exe --no-cache --compiler $compiler
+          if ((Get-FileHash build/repro-first.exe).Hash -ne (Get-FileHash build/repro.exe).Hash) {
+            throw "build output is not reproducible"
+          }
+          & $foundation package inspect examples/hello --compiler $compiler
+          & $foundation build examples/workspace -o build/workspace --jobs 2 --compiler $compiler
+          if ((& build/workspace/alpha.exe) -ne "alpha") {
+            throw "alpha output mismatch"
+          }
+          if ((& build/workspace/zeta.exe) -ne "zeta") {
+            throw "zeta output mismatch"
+          }
+          & $foundation install examples/workspace --jobs 2 `
+            --prefix "$env:RUNNER_TEMP\foundation-install" --compiler $compiler
+          if ((& "$env:RUNNER_TEMP\foundation-install\bin\alpha.exe") -ne "alpha") {
+            throw "installed alpha output mismatch"
+          }
+          if ((& "$env:RUNNER_TEMP\foundation-install\bin\zeta.exe") -ne "zeta") {
+            throw "installed zeta output mismatch"
+          }

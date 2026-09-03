@@ -9,7 +9,7 @@ test "build options keep stable defaults" {
         _: fail("expected build command")
     }
     expect(parsed.project == ".")
-    expect(parsed.output == "build/foundation/app")
+    expect(parsed.output == executableName("build/foundation/app"))
     expect(parsed.compiler == "foundationc")
     expect(parsed.backend == "llvm")
     expect(parsed.cache)
@@ -30,7 +30,7 @@ test "build options accept one explicit project" {
         fail(error.message)
     }
     expect(parsed.project == "sample")
-    expect(parsed.output == "out/sample")
+    expect(parsed.output == executableName("out/sample"))
     expect(parsed.compiler == "/sdk/foundationc")
     expect(parsed.backend == "c")
     expect(!parsed.cache)

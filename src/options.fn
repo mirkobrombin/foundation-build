@@ -30,7 +30,7 @@ fn defaultOptions() own options {
     own options {
         command = .Build
         project = "."
-        output = "build/foundation/app"
+        output = executableName("build/foundation/app")
         compiler = "foundationc"
         backend = "llvm"
         cache = true
@@ -81,7 +81,7 @@ fn parsePathOption(
         return .Err(error)
     }
     if value == "-o" || value == "--output" {
-        result.output = selected
+        result.output = executableName(selected)
         result.outputSeen = true
         return .Ok(.Some(index + 2))
     }

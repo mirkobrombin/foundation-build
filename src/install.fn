@@ -59,9 +59,10 @@ fn installProject(options options) Result<String, failure> {
             message = "project does not exist: " + options.project
         })
     }
+    const installedName = executableName(options.installName)
     const intermediate = path.Join(
         path.Join(project, ".foundation/install"),
-        options.installName
+        installedName
     )
     const buildOptions = installBuildOptions(options, project, intermediate)
     const cached = buildSingleProject(buildOptions) else error {
@@ -71,7 +72,7 @@ fn installProject(options options) Result<String, failure> {
     const prefix = installPrefix(options.prefix) else error {
         return .Err(error)
     }
-    const destination = path.Join(path.Join(prefix, "bin"), options.installName)
+    const destination = path.Join(path.Join(prefix, "bin"), installedName)
     publishOutput(intermediate, destination) else error {
         return .Err(error)
     }

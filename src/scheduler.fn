@@ -14,7 +14,7 @@ struct workspaceResult {
 
 fn copyMemberOptions(base options, member workspaceMember, outputRoot String) own options {
     const output = match base.command {
-        Build: path.Join(outputRoot, member.name)
+        Build: path.Join(outputRoot, executableName(member.name))
         _: text.Copy(base.output)
     }
     own options {

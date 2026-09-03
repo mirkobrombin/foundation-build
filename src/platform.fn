@@ -1,0 +1,14 @@
+package foundation.build
+
+import std.platform
+import std.text
+
+fn executableName(value String) String {
+    match platform.Current() {
+        Windows: {
+            if text.EndsWith(value, ".exe") return text.Copy(value)
+            value + ".exe"
+        }
+        _: text.Copy(value)
+    }
+}

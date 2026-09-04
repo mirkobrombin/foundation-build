@@ -1,0 +1,89 @@
+package foundation.build
+
+import std.collections
+import std.text
+
+struct argumentList {
+    encoded String
+
+    fn Clone(self) argumentList {
+        argumentList { encoded = text.Copy(self.encoded) }
+    }
+
+    fn Append(&self, value String) void {
+        if text.IsEmpty(self.encoded) {
+            self.encoded = text.Copy(value)
+            return
+        }
+        self.encoded += argumentSeparator() + value
+    }
+
+    fn Values(self) own collections.List<String> {
+        if text.IsEmpty(self.encoded) return collections.NewList<String>()
+        var reversed = collections.NewList<String>()
+        const length = text.ByteLen(self.encoded)
+        var start u64 = 0
+        var offset u64 = 0
+        while offset <= length {
+            if offset == length || argumentByte(self.encoded, offset) == 0 {
+                const value = argumentSlice(self.encoded, start, offset)
+                reversed.PushFront($value)
+                start = offset + 1
+            }
+            offset += 1
+        }
+        reverseArguments($reversed)
+    }
+}
+
+fn newArgumentList() argumentList {
+    argumentList { encoded = "" }
+}
+
+fn argumentSeparator() String {
+    var builder = text.NewBuilder()
+    const written = builder.WriteCodePoint(0) else error {
+        discard error
+        panic("argument list separator failed")
+    }
+    discard written
+    const value = builder.Finish() else error {
+        discard error
+        panic("argument list separator failed")
+    }
+    value
+}
+
+fn argumentByte(value String, index u64) u64 {
+    const byte = text.ByteAt(value, index) else error {
+        discard error
+        panic("argument list byte invariant failed")
+    }
+    byte
+}
+
+fn argumentSlice(value String, start u64, end u64) String {
+    const result = text.Slice(value, start, end) else error {
+        discard error
+        panic("argument list slice invariant failed")
+    }
+    result
+}
+
+fn requiredArgument($value Option<String>) String {
+    match value {
+        None: panic("argument list invariant failed")
+        Some(selected): selected
+    }
+}
+
+fn reverseArguments(
+    $values own collections.List<String>
+) own collections.List<String> {
+    var source = values
+    var result = collections.NewList<String>()
+    while !source.IsEmpty() {
+        result.PushFront(requiredArgument(source.PopFront()))
+    }
+    result
+}

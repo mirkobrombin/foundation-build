@@ -32,6 +32,8 @@ fn copyMemberOptions(base options, member workspaceMember, outputRoot String) ow
             _: text.Copy(base.installName)
         }
         prefix = text.Copy(base.prefix)
+        nativeInputs = base.nativeInputs.Clone()
+        nativeLinks = base.nativeLinks.Clone()
         streamOutput = false
     }
 }

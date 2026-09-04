@@ -79,20 +79,53 @@ fn compilerVersion(options options) Result<String, failure> {
     .Ok(stdout)
 }
 
-fn runCompiler(options options, outputPath String) Result<void, failure> {
-    const environment [0]String = []
-    const arguments = [
-        "build",
-        text.Copy(options.project),
-        "-o",
-        text.Copy(outputPath),
-        "--backend",
-        text.Copy(options.backend)
-    ]
-    const output = process.Run(
+fn addCompilerArgument(
+    &command process.Command,
+    value String
+) Result<void, failure> {
+    command.AddArgument(value) else error {
+        discard error
+        return failureResult<void>(
+            .CompilerFailed,
+            "could not prepare compiler command"
+        )
+    }
+    .Ok
+}
+
+fn addNativeArguments(
+    &command process.Command,
+    options options
+) Result<void, failure> {
+    var inputs = options.nativeInputs.Values()
+    while !inputs.IsEmpty() {
+        addCompilerArgument(&command, "--native") else error {
+            return .Err(error)
+        }
+        const input = requiredArgument(inputs.PopFront())
+        addCompilerArgument(&command, input) else error {
+            return .Err(error)
+        }
+    }
+    var links = options.nativeLinks.Values()
+    while !links.IsEmpty() {
+        addCompilerArgument(&command, "--native-link") else error {
+            return .Err(error)
+        }
+        const library = requiredArgument(links.PopFront())
+        addCompilerArgument(&command, library) else error {
+            return .Err(error)
+        }
+    }
+    .Ok
+}
+
+fn openCompilerCommand(
+    options options,
+    commandName String
+) Result<own process.Command, failure> {
+    const opened = process.Open(
         text.Copy(options.compiler),
-        arguments,
-        environment,
         $process.DefaultOptions()
     ) else error {
         discard error
@@ -101,34 +134,80 @@ fn runCompiler(options options, outputPath String) Result<void, failure> {
             message = "could not start compiler: " + options.compiler
         })
     }
+    var command = opened
+    addCompilerArgument(&command, text.Copy(commandName)) else error {
+        return .Err(error)
+    }
+    addCompilerArgument(&command, text.Copy(options.project)) else error {
+        return .Err(error)
+    }
+    .Ok(command)
+}
+
+fn runCompiler(options options, outputPath String) Result<void, failure> {
+    const opened = openCompilerCommand(options, "build") else error {
+        return .Err(error)
+    }
+    var command = opened
+    addCompilerArgument(&command, "-o") else error { return .Err(error) }
+    addCompilerArgument(&command, text.Copy(outputPath)) else error {
+        return .Err(error)
+    }
+    addCompilerArgument(&command, "--backend") else error { return .Err(error) }
+    addCompilerArgument(&command, text.Copy(options.backend)) else error {
+        return .Err(error)
+    }
+    addNativeArguments(&command, options) else error { return .Err(error) }
+    const output = command.Capture() else error {
+        discard error
+        return failureResult<void>(
+            .CompilerUnavailable,
+            "compiler command could not run"
+        )
+    }
     if output.ExitCode != 0 {
-        return .Err(commandFailure(options, output, "compiler exited with a failure"))
+        const failure = commandFailure(
+            options,
+            output,
+            "compiler exited with a failure"
+        )
+        return .Err(failure)
     }
     forwardProcessOutput(options, output)
     .Ok
 }
 
 fn runCompilerCommand(options options, command String) Result<void, failure> {
-    const environment [0]String = []
-    const output = process.Run(
-        text.Copy(options.compiler),
-        [
-            text.Copy(command),
-            text.Copy(options.project),
-            "--backend",
-            text.Copy(options.backend)
-        ],
-        environment,
-        $process.DefaultOptions()
+    const opened = openCompilerCommand(options, command) else error {
+        return .Err(error)
+    }
+    var processCommand = opened
+    addCompilerArgument(&processCommand, "--backend") else error {
+        return .Err(error)
+    }
+    addCompilerArgument(
+        &processCommand,
+        text.Copy(options.backend)
     ) else error {
+        return .Err(error)
+    }
+    addNativeArguments(&processCommand, options) else error {
+        return .Err(error)
+    }
+    const output = processCommand.Capture() else error {
         discard error
-        return .Err(failure {
-            kind = .CompilerUnavailable
-            message = "could not start compiler: " + options.compiler
-        })
+        return failureResult<void>(
+            .CompilerUnavailable,
+            "compiler command could not run"
+        )
     }
     if output.ExitCode != 0 {
-        return .Err(commandFailure(options, output, "compiler exited with a failure"))
+        const failure = commandFailure(
+            options,
+            output,
+            "compiler exited with a failure"
+        )
+        return .Err(failure)
     }
     forwardProcessOutput(options, output)
     .Ok

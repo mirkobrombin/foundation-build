@@ -5,17 +5,20 @@ import std.io
 fn usage() String {
     "usage:\n" +
         "  foundation build [project] [-o output] [--backend llvm|c] " +
-        "[--compiler path] [--registry URL] [--no-cache] [--jobs count]\n" +
+        "[--native path] [--native-link name] [--compiler path] " +
+        "[--registry URL] [--no-cache] [--jobs count]\n" +
         "  foundation check [project] [--compiler path] [--registry URL] " +
         "[--jobs count]\n" +
         "  foundation install [project] [--name executable] [--prefix path] " +
-        "[--registry URL] [--jobs count]\n" +
+        "[--native path] [--native-link name] [--registry URL] " +
+        "[--jobs count]\n" +
         "  foundation package <command> [arguments] [--compiler path]\n" +
         "  foundation package update <project> [--registry URL] [--compiler path]\n" +
         "  foundation registry <publish|search|versions|info|documentation|download> " +
         "[arguments]\n" +
-        "  foundation test [project] [--backend llvm|c] [--compiler path] " +
-        "[--registry URL] [--jobs count]\n"
+        "  foundation test [project] [--backend llvm|c] [--native path] " +
+        "[--native-link name] [--compiler path] [--registry URL] " +
+        "[--jobs count]\n"
 }
 
 fn printFailure(value failure) void {
@@ -35,7 +38,7 @@ fn buildSingleProject(options options) Result<bool, failure> {
     const version = compilerVersion(options) else error {
         return .Err(error)
     }
-    const key = digestProject(options.project, version, options.backend) else error {
+    const key = digestProject(options, version) else error {
         return .Err(error)
     }
     const cached = buildWithCache(options, key) else error {

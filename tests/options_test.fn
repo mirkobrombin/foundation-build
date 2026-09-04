@@ -14,6 +14,8 @@ test "build options keep stable defaults" {
     expect(parsed.registry == "")
     expect(parsed.backend == "llvm")
     expect(parsed.cache)
+    expect(parsed.nativeInputs.Values().IsEmpty())
+    expect(parsed.nativeLinks.Values().IsEmpty())
 }
 
 test "build options accept one explicit project" {
@@ -28,6 +30,14 @@ test "build options accept one explicit project" {
             "/sdk/foundationc",
             "--registry",
             "http://registry.internal",
+            "--native",
+            "native/provider.c",
+            "--native",
+            "native/adapter.c",
+            "--native-link",
+            "ssl",
+            "--native-link",
+            "crypto",
             "--no-cache"
         ]) else error {
         fail(error.message)
@@ -38,6 +48,14 @@ test "build options accept one explicit project" {
     expect(parsed.registry == "http://registry.internal")
     expect(parsed.backend == "c")
     expect(!parsed.cache)
+    var inputs = parsed.nativeInputs.Values()
+    expect(requiredArgument(inputs.PopFront()) == "native/provider.c")
+    expect(requiredArgument(inputs.PopFront()) == "native/adapter.c")
+    expect(inputs.IsEmpty())
+    var links = parsed.nativeLinks.Values()
+    expect(requiredArgument(links.PopFront()) == "ssl")
+    expect(requiredArgument(links.PopFront()) == "crypto")
+    expect(links.IsEmpty())
 }
 
 test "workspace output keeps the requested directory" {
@@ -181,11 +199,35 @@ test "output paths create only their parent directory" {
 }
 
 test "build backends use distinct cache keys" {
-    const llvm = digestProject("examples/hello", "foundationc 0.1.0", "llvm") else error {
+    var llvmOptions = defaultOptions()
+    llvmOptions.project = "examples/hello"
+    const llvm = digestProject(llvmOptions, "foundationc 0.1.0") else error {
         fail(error.message)
     }
-    const c = digestProject("examples/hello", "foundationc 0.1.0", "c") else error {
+    var cOptions = defaultOptions()
+    cOptions.project = "examples/hello"
+    cOptions.backend = "c"
+    const c = digestProject(cOptions, "foundationc 0.1.0") else error {
         fail(error.message)
     }
     expect(llvm != c)
+}
+
+test "native inputs change cache keys" {
+    var plainOptions = defaultOptions()
+    plainOptions.project = "examples/hello"
+    const plain = digestProject(plainOptions, "foundationc 0.1.0") else error {
+        fail(error.message)
+    }
+    var nativeOptions = defaultOptions()
+    nativeOptions.project = "examples/hello"
+    nativeOptions.nativeInputs.Append("examples/native-input/native/value.c")
+    nativeOptions.nativeLinks.Append("ssl")
+    const native = digestProject(
+        nativeOptions,
+        "foundationc 0.1.0"
+    ) else error {
+        fail(error.message)
+    }
+    expect(plain != native)
 }

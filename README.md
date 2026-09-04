@@ -32,6 +32,18 @@ The LLVM backend is the default. Select the portable C backend when needed:
 ./build/foundation build path/to/project -o build/app --backend c
 ```
 
+Native provider sources and libraries pass through to the compiler. Repeat either option when a
+project needs more than one input or library:
+
+```sh
+./build/foundation build path/to/project \
+  --native path/to/provider.c \
+  --native-link ssl \
+  --native-link crypto
+```
+
+Native input contents and link names are part of the build cache key.
+
 `FOUNDATION_BUILD_CACHE` selects the artifact cache. Without it, Foundation Build uses
 `~/.cache/foundation/build`. A failed compiler run is never published, and a cache entry whose
 artifact digest does not match is rejected.

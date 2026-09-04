@@ -1,0 +1,9 @@
+package example.native_input
+
+extern c fn nativeValue() i32 as foundation_build_native_value
+extern c fn linkedValue() i32 as foundation_build_linked_value
+
+fn main() i32 {
+    if nativeValue() == 42 && linkedValue() == 1 return 0
+    1
+}

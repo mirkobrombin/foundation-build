@@ -36,6 +36,8 @@ fn installBuildOptions(value options, project String, output String) own options
         jobs = value.jobs
         installName = text.Copy(value.installName)
         prefix = text.Copy(value.prefix)
+        nativeInputs = value.nativeInputs.Clone()
+        nativeLinks = value.nativeLinks.Clone()
         streamOutput = value.streamOutput
     }
 }

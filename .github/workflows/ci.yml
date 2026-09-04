@@ -64,6 +64,12 @@ jobs:
           build/foundation build examples/hello -o build/hello \
             --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc"
           test "$(build/hello)" = "built by Foundation"
+          build/foundation build examples/native-input -o build/native-input \
+            --native examples/native-input/native/value.c \
+            --native examples/native-input/native/linked.c \
+            --native-link m \
+            --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc"
+          build/native-input
           test "$(build/foundation build examples/hello -o build/hello \
             --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc" | tail -n 1)" \
             = "cached build/hello"
@@ -144,7 +150,8 @@ jobs:
       - name: Prepare package locks
         working-directory: source
         run: |
-          for project in . examples/hello examples/workspace/alpha examples/workspace/zeta; do
+          for project in . examples/hello examples/native-input \
+            examples/workspace/alpha examples/workspace/zeta; do
             ../toolchain/build/foundationc package resolve "$project" --target macos
           done
 
@@ -167,6 +174,12 @@ jobs:
           build/foundation build examples/hello -o build/hello \
             --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc"
           test "$(build/hello)" = "built by Foundation"
+          build/foundation build examples/native-input -o build/native-input \
+            --native examples/native-input/native/value.c \
+            --native examples/native-input/native/linked.c \
+            --native-link m \
+            --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc"
+          build/native-input
           build/foundation build examples/hello -o build/repro --no-cache \
             --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc"
           cp build/repro build/repro-first
@@ -256,7 +269,8 @@ jobs:
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
           $compiler = "$env:GITHUB_WORKSPACE\toolchain\build\Release\foundationc.exe"
-          foreach ($project in ".", "examples/hello", "examples/workspace/alpha", "examples/workspace/zeta") {
+          foreach ($project in ".", "examples/hello", "examples/native-input", `
+              "examples/workspace/alpha", "examples/workspace/zeta") {
             & $compiler package resolve $project --target windows
           }
 
@@ -288,6 +302,11 @@ jobs:
           if ((& build/hello.exe) -ne "built by Foundation") {
             throw "hello output mismatch"
           }
+          & $foundation build examples/native-input -o build/native-input.exe `
+            --native examples/native-input/native/value.c `
+            --native examples/native-input/native/linked.c `
+            --native-link kernel32 --compiler $compiler
+          & build/native-input.exe
           & $foundation build examples/hello -o build/repro.exe --no-cache --compiler $compiler
           Copy-Item build/repro.exe build/repro-first.exe
           & $foundation build examples/hello -o build/repro.exe --no-cache --compiler $compiler

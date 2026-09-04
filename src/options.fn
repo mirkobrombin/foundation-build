@@ -24,6 +24,8 @@ struct options {
     jobs u64
     installName String
     prefix String
+    nativeInputs argumentList
+    nativeLinks argumentList
     streamOutput bool
 }
 
@@ -40,6 +42,8 @@ fn defaultOptions() own options {
         jobs = 4
         installName = ""
         prefix = ""
+        nativeInputs = newArgumentList()
+        nativeLinks = newArgumentList()
         streamOutput = true
     }
 }
@@ -157,17 +161,49 @@ fn parseJobsOption(
     .Ok(.Some(index + 2))
 }
 
+fn parseNativeOption(
+    args [String],
+    index usize,
+    &result options
+) Result<Option<usize>, failure> {
+    const name = argument(args, index)
+    if name != "--native" && name != "--native-link" return .Ok(.None)
+    const selected = requiredOptionValue(
+        args,
+        index,
+        name,
+        "a value"
+    ) else error {
+        return .Err(error)
+    }
+    if text.IsEmpty(selected) {
+        return .Err(failure {
+            kind = .InvalidArguments
+            message = name + " requires a value"
+        })
+    }
+    if name == "--native" {
+        result.nativeInputs.Append(selected)
+    } else {
+        result.nativeLinks.Append(selected)
+    }
+    .Ok(.Some(index + 2))
+}
+
 fn optionAllowed(command commandKind, value String) bool {
     match command {
         Build: value == "-o" || value == "--output" || value == "--compiler" ||
             value == "--registry" || value == "--backend" ||
-            value == "--no-cache" || value == "--jobs"
+            value == "--no-cache" || value == "--jobs" ||
+            value == "--native" || value == "--native-link"
         Check: value == "--compiler" || value == "--registry" || value == "--jobs"
         Install: value == "--compiler" || value == "--backend" ||
             value == "--registry" || value == "--no-cache" ||
-            value == "--jobs" || value == "--name" || value == "--prefix"
+            value == "--jobs" || value == "--name" || value == "--prefix" ||
+            value == "--native" || value == "--native-link"
         Test: value == "--compiler" || value == "--registry" ||
-            value == "--backend" || value == "--jobs"
+            value == "--backend" || value == "--jobs" ||
+            value == "--native" || value == "--native-link"
     }
 }
 
@@ -228,6 +264,20 @@ fn parseOptions(args [String]) Result<own options, failure> {
             return .Err(error)
         }
         match jobsOption {
+            None: {}
+            Some(next): {
+                index = next
+                continue
+            }
+        }
+        const nativeOption = parseNativeOption(
+            args,
+            index,
+            &result
+        ) else error {
+            return .Err(error)
+        }
+        match nativeOption {
             None: {}
             Some(next): {
                 index = next

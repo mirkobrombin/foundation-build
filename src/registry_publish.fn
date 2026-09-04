@@ -221,13 +221,12 @@ fn publishSnapshot(
                 reading = false
             }
             Some(entry): {
-                const fs.TreeEntry {
-                    Path as entryPath
-                    Kind
-                    Executable
-                    Size
-                } = entry
-                match Kind {
+                const entryPath = text.Copy(entry.Path)
+                const kind = entry.Kind
+                const executable = entry.Executable
+                const size = entry.Size
+                discard entry
+                match kind {
                     Directory: {}
                     File: {
                         const content = tree.ReadFile(entryPath, 33554432) else {
@@ -243,9 +242,9 @@ fn publishSnapshot(
                         }
                         const value = registryFile {
                             path = entryPath
-                            size = Size
+                            size = size
                             digest = digest
-                            executable = Executable
+                            executable = executable
                         }
                         uploadRegistryFile(base, token, session, index, value, content) else error {
                             discard tree.Close()

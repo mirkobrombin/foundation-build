@@ -1,0 +1,5 @@
+package foundation.build.example.library
+
+fn Value() i32 {
+    42
+}

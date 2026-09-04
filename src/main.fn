@@ -57,7 +57,7 @@ fn executeSingle(options options) Result<String, failure> {
             prepareProject(options) else error {
                 return .Err(error)
             }
-            runCompilerCommand(options, "check") else error {
+            runPackageCommand(options, "check", .None) else error {
                 return .Err(error)
             }
             .Ok("checked " + options.project)

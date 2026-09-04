@@ -28,7 +28,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: mirkobrombin/foundation-lang
-          ref: 433be582d69ca728574502d0fd64ae738972b6a1
+          ref: 74791ef024632f6aaf33cc21eca3b12afeba3056
           path: toolchain
           persist-credentials: false
 
@@ -100,6 +100,8 @@ jobs:
           test "$(build/workspace/zeta)" = "zeta"
           build/foundation check examples/workspace --jobs 2 \
             --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc"
+          build/foundation check examples/library-workspace --jobs 1 \
+            --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc"
           build/foundation install examples/workspace --jobs 2 \
             --prefix "$RUNNER_TEMP/foundation-install" \
             --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc"
@@ -120,7 +122,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: mirkobrombin/foundation-lang
-          ref: 433be582d69ca728574502d0fd64ae738972b6a1
+          ref: 74791ef024632f6aaf33cc21eca3b12afeba3056
           path: toolchain
           persist-credentials: false
 
@@ -185,6 +187,8 @@ jobs:
             --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc"
           test "$(build/workspace/alpha)" = "alpha"
           test "$(build/workspace/zeta)" = "zeta"
+          build/foundation check examples/library-workspace --jobs 1 \
+            --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc"
           build/foundation install examples/workspace --jobs 2 \
             --prefix "$RUNNER_TEMP/foundation-install" \
             --compiler "$GITHUB_WORKSPACE/toolchain/build/foundationc"
@@ -205,7 +209,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: mirkobrombin/foundation-lang
-          ref: 433be582d69ca728574502d0fd64ae738972b6a1
+          ref: 74791ef024632f6aaf33cc21eca3b12afeba3056
           path: toolchain
           persist-credentials: false
 
@@ -298,6 +302,7 @@ jobs:
           if ((& build/workspace/zeta.exe) -ne "zeta") {
             throw "zeta output mismatch"
           }
+          & $foundation check examples/library-workspace --jobs 1 --compiler $compiler
           & $foundation install examples/workspace --jobs 2 `
             --prefix "$env:RUNNER_TEMP\foundation-install" --compiler $compiler
           if ((& "$env:RUNNER_TEMP\foundation-install\bin\alpha.exe") -ne "alpha") {

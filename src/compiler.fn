@@ -110,26 +110,17 @@ fn runCompiler(options options, outputPath String) Result<void, failure> {
 
 fn runCompilerCommand(options options, command String) Result<void, failure> {
     const environment [0]String = []
-    const output = if command == "check" {
-        process.Run(
-            text.Copy(options.compiler),
-            [text.Copy(command), text.Copy(options.project)],
-            environment,
-            $process.DefaultOptions()
-        )
-    } else {
-        process.Run(
-            text.Copy(options.compiler),
-            [
-                text.Copy(command),
-                text.Copy(options.project),
-                "--backend",
-                text.Copy(options.backend)
-            ],
-            environment,
-            $process.DefaultOptions()
-        )
-    } else error {
+    const output = process.Run(
+        text.Copy(options.compiler),
+        [
+            text.Copy(command),
+            text.Copy(options.project),
+            "--backend",
+            text.Copy(options.backend)
+        ],
+        environment,
+        $process.DefaultOptions()
+    ) else error {
         discard error
         return .Err(failure {
             kind = .CompilerUnavailable

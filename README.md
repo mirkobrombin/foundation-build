@@ -96,7 +96,8 @@ destination only after the complete artifact is available. The default prefix is
 
 Each command creates a missing lock, fetches missing locked packages, and verifies the package
 graph before invoking the matching compiler operation. Compiler output and diagnostic codes pass
-through unchanged.
+through unchanged. `check` accepts executable and library packages, including library members of a
+workspace.
 
 ## Packages
 

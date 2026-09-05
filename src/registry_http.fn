@@ -4,6 +4,7 @@ import foundation.httpx
 import std.bytes
 import std.format
 import std.text
+import std.time
 
 struct registryResponse {
     status i32
@@ -84,6 +85,22 @@ fn registryRequest(
     body String,
     token String
 ) Result<own registryResponse, failure> {
+    registryRequestWithTimeout(
+        method,
+        url,
+        body,
+        token,
+        time.Seconds(15)
+    )
+}
+
+fn registryRequestWithTimeout(
+    method String,
+    url String,
+    body String,
+    token String,
+    requestTimeout time.Duration
+) Result<own registryResponse, failure> {
     const hasBody = !text.IsEmpty(body)
     const ownedMethod = text.Copy(method)
     const ownedURL = text.Copy(url)
@@ -96,6 +113,7 @@ fn registryRequest(
         )
     }
     var request = created
+    request.Timeout = requestTimeout
     if !text.IsEmpty(token) {
         request.SetHeader("Authorization", "Bearer " + token) else error {
             discard error

@@ -6,6 +6,7 @@ import std.fs
 import std.path
 import std.process
 import std.text
+import std.time
 
 fn registryChunkSize() u64 {
     737280
@@ -183,11 +184,12 @@ fn commitRegistryPublication(
     const sessionPath = percentEncode(session) else error {
         return .Err(error)
     }
-    const response = registryRequest(
+    const response = registryRequestWithTimeout(
         "POST",
         base + "/v1/publish/" + sessionPath + "/commit",
         "",
-        token
+        token,
+        time.Seconds(300)
     ) else error {
         return .Err(error)
     }

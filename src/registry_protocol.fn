@@ -26,6 +26,7 @@ struct registryRelease {
     version String
     digest String
     files u64
+    source githubSource
 }
 
 fn protocolFailure<T>(message String) Result<T, failure> {
@@ -328,30 +329,43 @@ fn decodeRegistryReleaseValue(
     const files = jsonU64(object.Take("files")) else error {
         return .Err(error)
     }
-    const publishedAt = jsonU64(object.Take("published_at")) else error {
-        return .Err(error)
-    }
-    const logSequence = jsonU64(object.Take("log_sequence")) else error {
-        return .Err(error)
-    }
-    const logHash = jsonText(object.Take("log_hash")) else error {
-        return .Err(error)
-    }
     discard description
-    discard repository
     discard license
-    discard publishedAt
-    discard logSequence
-    if schema != "foundation.registry.release/v1" || object.Len() != 0 ||
-        text.IsEmpty(name) || text.IsEmpty(version) || files == 0 ||
-        !text.StartsWith(digest, "sha256:") || !text.StartsWith(logHash, "sha256:") {
+    if text.IsEmpty(name) || text.IsEmpty(version) || files == 0 ||
+        !text.StartsWith(digest, "sha256:") {
         return protocolFailure<registryRelease>("registry release record is invalid")
+    }
+    const source = if schema == "foundation.github.catalog-release/v1" {
+        const commit = jsonText(object.Take("commit")) else error { return .Err(error) }
+        const directory = jsonText(object.Take("directory")) else error { return .Err(error) }
+        const yanked = jsonBool(object.Take("yanked")) else error { return .Err(error) }
+        discard yanked
+        if !githubRepoValid(repository) || !githubCommit(commit) {
+            return protocolFailure<registryRelease>("invalid GitHub package source")
+        }
+        githubSource { repository = repository commit = commit directory = directory }
+    } else {
+        const publishedAt = jsonU64(object.Take("published_at")) else error { return .Err(error) }
+        const logSequence = jsonU64(object.Take("log_sequence")) else error { return .Err(error) }
+        const logHash = jsonText(object.Take("log_hash")) else error { return .Err(error) }
+        discard publishedAt
+        discard logSequence
+        discard repository
+        if schema != "foundation.registry.release/v1" ||
+            !text.StartsWith(logHash, "sha256:") {
+            return protocolFailure<registryRelease>("registry release record is invalid")
+        }
+        githubSource { repository = "" commit = "" directory = "" }
+    }
+    if object.Len() != 0 {
+        return protocolFailure<registryRelease>("registry release record has unexpected fields")
     }
     .Ok(registryRelease {
         name = name
         version = version
         digest = digest
         files = files
+        source = source
     })
 }
 

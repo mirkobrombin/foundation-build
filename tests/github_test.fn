@@ -1,0 +1,39 @@
+package foundation.build
+
+test "GitHub sources accept public repository spellings" {
+    const public = sourceRepository("https://github.com/owner/project.git") else {
+        fail("HTTPS origin was rejected")
+    }
+    const ssh = sourceRepository("git@github.com:owner/project.git") else {
+        fail("SSH origin was rejected")
+    }
+    const remote = sourceRepository("ssh://git@github.com/owner/project.git") else {
+        fail("SSH URL was rejected")
+    }
+    expect(public == "owner/project")
+    expect(ssh == public)
+    expect(remote == public)
+    expect(!githubRepoValid("owner/project/other"))
+    expect(!githubRepoValid("owner/.."))
+    const rejected = sourceRepository("https://example.org/owner/project.git")
+    match rejected {
+        Err(error): { discard error }
+        Ok(value): { discard value fail("non-GitHub source accepted") }
+    }
+}
+
+test "GitHub packages reject symbolic links and gitlinks" {
+    githubTreeModes("100644 blob first\tfile.fn\n100755 blob second\ttool") else {
+        fail("regular source files were rejected")
+    }
+    const link = githubTreeModes("120000 blob first\tlink")
+    match link {
+        Err(error): { discard error }
+        Ok: { fail("symbolic link accepted") }
+    }
+    const nested = githubTreeModes("160000 commit first\tnested")
+    match nested {
+        Err(error): { discard error }
+        Ok: { fail("submodule accepted") }
+    }
+}

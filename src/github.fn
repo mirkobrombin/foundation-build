@@ -1,0 +1,282 @@
+package foundation.build
+
+import std.fs
+import std.io
+import std.path
+import std.platform
+import std.process
+import std.text
+
+fn githubDefault() String {
+    "github:mirkobrombin/foundation-registry"
+}
+
+fn githubRegistry(value String) bool {
+    text.StartsWith(value, "github:")
+}
+
+fn githubID(value String, dots bool) bool {
+    const length = text.ByteLen(value)
+    if length == 0 || value == "." || value == ".." return false
+    var index u64 = 0
+    while index < length {
+        const byte = protocolByte(value, index)
+        const alpha = (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
+        const digit = byte >= 48 && byte <= 57
+        if !alpha && !digit && byte != 45 && byte != 95 && !(dots && byte == 46) {
+            return false
+        }
+        index += 1
+    }
+    true
+}
+
+fn githubRepoValid(value String) bool {
+    const slash = match text.Find(value, "/") { Some(value): value None: { return false } }
+    githubID(protocolSlice(value, 0, slash), false) &&
+        githubID(protocolSlice(value, slash + 1, text.ByteLen(value)), true)
+}
+
+fn githubRepo(value String) Result<String, failure> {
+    if !githubRegistry(value) return protocolFailure<String>("invalid GitHub registry")
+    const name = protocolSlice(value, 7, text.ByteLen(value))
+    if !githubRepoValid(name) return protocolFailure<String>("invalid GitHub repository")
+    .Ok(name)
+}
+
+fn githubTrim(value String) String {
+    var end = text.ByteLen(value)
+    while end > 0 {
+        const byte = protocolByte(value, end - 1)
+        if byte != 10 && byte != 13 break
+        end -= 1
+    }
+    protocolSlice(value, 0, end)
+}
+
+fn githubCommit(value String) bool {
+    if text.ByteLen(value) != 40 return false
+    var index u64 = 0
+    while index < 40 {
+        const byte = protocolByte(value, index)
+        if !(byte >= 48 && byte <= 57) && !(byte >= 97 && byte <= 102) return false
+        index += 1
+    }
+    true
+}
+
+fn githubCommand(
+    program String,
+    args [String],
+    directory String,
+    environment [String]
+) Result<own process.Output, failure> {
+    var config = process.DefaultOptions()
+    config.WorkingDirectory = .Some(text.Copy(directory))
+    config.OutputLimit = 16777216
+    const output = process.Run(program, args, environment, $config) else {
+        return failureResult<own process.Output>(
+            .RegistryUnavailable,
+            "could not start " + program
+        )
+    }
+    .Ok(output)
+}
+
+fn githubOutput(
+    program String,
+    args [String],
+    directory String,
+    environment [String]
+) Result<String, failure> {
+    const output = githubCommand(program, args, directory, environment) else error {
+        return .Err(error)
+    }
+    if output.ExitCode != 0 {
+        return failureResult<String>(
+            .RegistryRejected,
+            capturedFailureMessage(output, program + " command failed")
+        )
+    }
+    const stdout = output.StdoutText() else {
+        return protocolFailure<String>(program + " returned invalid text")
+    }
+    .Ok(githubTrim(stdout))
+}
+
+fn publicGit(args [String], directory String) Result<String, failure> {
+    const nullConfig = match platform.Current() { Windows: "NUL" _: "/dev/null" }
+    githubOutput("git", args, directory, [
+            "GIT_TERMINAL_PROMPT=0",
+            "GIT_CONFIG_NOSYSTEM=1",
+            "GIT_CONFIG_GLOBAL=" + nullConfig,
+            "GIT_ALLOW_PROTOCOL=https",
+            "GIT_CONFIG_COUNT=4",
+            "GIT_CONFIG_KEY_0=credential.helper",
+            "GIT_CONFIG_VALUE_0=",
+            "GIT_CONFIG_KEY_1=core.autocrlf",
+            "GIT_CONFIG_VALUE_1=false",
+            "GIT_CONFIG_KEY_2=core.symlinks",
+            "GIT_CONFIG_VALUE_2=true",
+            "GIT_CONFIG_KEY_3=core.hooksPath",
+            "GIT_CONFIG_VALUE_3="
+        ])
+}
+
+fn githubScratch(parent String) Result<String, failure> {
+    const absolute = fs.Canonicalize(parent) else {
+        return failureResult<String>(.OutputUnavailable, "could not resolve temporary parent")
+    }
+    const directory = fs.CreateTempDirectory(absolute, ".foundation-github-") else {
+        return failureResult<String>(.OutputUnavailable, "could not create temporary directory")
+    }
+    .Ok(directory)
+}
+
+fn githubCheckout(
+    directory String,
+    repository String,
+    reference String,
+    packageDirectory String
+) Result<void, failure> {
+    if !githubRepoValid(repository) return protocolFailure<void>("invalid GitHub repository")
+    const url = "https://github.com/" + repository + ".git"
+    runPublicGit(["init", "--quiet", "--template="], directory) else error {
+        return .Err(error)
+    }
+    runPublicGit(["fetch", "--quiet", "--depth=1", url, text.Copy(reference)],
+        directory) else error {
+        return .Err(error)
+    }
+    const revision = publicGit(["rev-parse", "FETCH_HEAD"], directory) else error {
+        return .Err(error)
+    }
+    if githubCommit(reference) && revision != reference {
+        return protocolFailure<void>("GitHub returned the wrong commit")
+    }
+    const entries = publicGit(["--literal-pathspecs", "ls-tree", "-r", text.Copy(revision),
+            "--", text.Copy(packageDirectory)], directory) else error { return .Err(error) }
+    githubTreeModes(entries) else error { return .Err(error) }
+    runPublicGit(["checkout", "--quiet", "--detach", revision], directory) else error {
+        return .Err(error)
+    }
+    .Ok
+}
+
+fn githubTreeModes(value String) Result<void, failure> {
+    const length = text.ByteLen(value)
+    var start u64 = 0
+    var index u64 = 0
+    var count u64 = 0
+    while index <= length {
+        if index == length || protocolByte(value, index) == 10 {
+            const line = protocolSlice(value, start, index)
+            if !text.StartsWith(line, "100644 blob ") && !text.StartsWith(line, "100755 blob ") {
+                return protocolFailure<void>("GitHub package contains a symbolic link or submodule")
+            }
+            count += 1
+            if count > 8192 {
+                return protocolFailure<void>("GitHub package exceeds the file limit")
+            }
+            start = index + 1
+        }
+        index += 1
+    }
+    .Ok
+}
+
+fn githubLogin() Result<void, failure> {
+    const opened = process.Open("gh", $process.DefaultOptions()) else {
+        return failureResult<void>(.RegistryUnavailable, "GitHub CLI (gh) is required")
+    }
+    var command = opened
+    for argument in ["auth", "login", "--hostname", "github.com", "--web",
+        "--git-protocol", "https", "--skip-ssh-key"] {
+        command.AddArgument(argument) else {
+            return failureResult<void>(.RegistryUnavailable, "could not prepare GitHub login")
+        }
+    }
+    const pending = spawn process.Start($command)
+    const child = $pending.wait() else {
+        return failureResult<void>(.RegistryUnavailable, "could not start GitHub login")
+    }
+    const process.Child { Stdin Stdout Stderr Controller Waiter } = child
+    discard Stdin
+    discard Stdout
+    var reader = Stderr
+    var live = true
+    while live {
+        const reading = spawn process.Read($reader, 4096)
+        const outcome = $reading.wait()
+        const process.ReadOutcome { Reader Value } = outcome
+        reader = Reader
+        match Value {
+            Ok(value): match value {
+                Some(chunk): { discard io.WriteStderrBytes(chunk) }
+                None: { live = false }
+            }
+            Err(error): {
+                discard error
+                live = false
+            }
+        }
+    }
+    discard reader
+    const waiting = spawn process.Wait($Waiter)
+    const exit = $waiting.wait() else {
+        discard Controller
+        return failureResult<void>(.RegistryUnavailable, "GitHub login could not finish")
+    }
+    discard Controller
+    if exit != 0 return failureResult<void>(.RegistryRejected, "GitHub login failed")
+    .Ok
+}
+
+fn githubPackageRoot(directory String, subdirectory String) Result<String, failure> {
+    if subdirectory == "." return .Ok(text.Copy(directory))
+    var start u64 = 0
+    var index u64 = 0
+    const length = text.ByteLen(subdirectory)
+    var selected = text.Copy(directory)
+    while index <= length {
+        if index == length || protocolByte(subdirectory, index) == 47 {
+            const part = protocolSlice(subdirectory, start, index)
+            if !githubID(part, true) || githubEqual(part, ".git") {
+                return protocolFailure<String>("invalid GitHub package subdirectory")
+            }
+            selected = path.Join(selected, part)
+            const kind = fs.Kind(selected) else {
+                return protocolFailure<String>("could not read GitHub package subdirectory")
+            }
+            match kind {
+                Directory: {}
+                _: { return protocolFailure<String>("package subdirectory is not a directory") }
+            }
+            start = index + 1
+        }
+        index += 1
+    }
+    .Ok(selected)
+}
+
+fn runPublicGit(args [String], directory String) Result<void, failure> {
+    const result = publicGit(args, directory) else error { return .Err(error) }
+    discard result
+    .Ok
+}
+
+
+fn githubEqual(left String, right String) bool {
+    const length = text.ByteLen(left)
+    if length != text.ByteLen(right) return false
+    var index u64 = 0
+    while index < length {
+        var a = protocolByte(left, index)
+        var b = protocolByte(right, index)
+        if a >= 65 && a <= 90 { a += 32 }
+        if b >= 65 && b <= 90 { b += 32 }
+        if a != b return false
+        index += 1
+    }
+    true
+}

@@ -35,10 +35,15 @@ fn registryReleaseFor(
     name String,
     version String
 ) Result<registryRelease, failure> {
-    const route = registryPackagePath(base, name, version) else error {
-        return .Err(error)
+    const result = if githubRegistry(base) {
+        githubReleaseFile(base, name, version, "release.json")
+    } else {
+        const route = registryPackagePath(base, name, version) else error {
+            return .Err(error)
+        }
+        fetchRegistryText("", route, 200)
     }
-    const source = fetchRegistryText("", route, 200) else error {
+    const source = result else error {
         return .Err(error)
     }
     const release = decodeRegistryRelease(source) else error {
@@ -180,20 +185,7 @@ fn inspectDownloadedPackage(
             "could not create package verification directory"
         )
     }
-    const options = registryOptions {
-        command = .Download
-        project = text.Copy(project)
-        query = ""
-        name = ""
-        version = ""
-        output = ""
-        registry = ""
-        compiler = text.Copy(compiler)
-        description = ""
-        repository = ""
-        license = ""
-    }
-    const report = snapshotPackage(options, verification) else error {
+    const report = snapshotAt(compiler, project, verification) else error {
         discard fs.RemoveTree(verification, 16384, 128)
         return .Err(error)
     }
@@ -238,6 +230,7 @@ fn verifyLockedPackage(
 }
 
 fn downloadRegistry(options registryOptions) Result<String, failure> {
+    if githubRegistry(options.registry) return githubDownload(options)
     const base = registryBase(options.registry) else error {
         return .Err(error)
     }

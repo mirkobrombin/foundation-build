@@ -12,15 +12,15 @@ fn registryChunkSize() u64 {
     737280
 }
 
-fn snapshotPackage(options registryOptions, root String) Result<snapshotReport, failure> {
+fn snapshotAt(compiler String, project String, root String) Result<snapshotReport, failure> {
     const output = path.Join(root, "package")
     const environment [0]String = []
     const result = process.Run(
-        text.Copy(options.compiler),
+        text.Copy(compiler),
         [
             "package",
             "snapshot",
-            text.Copy(options.project),
+            text.Copy(project),
             "-o",
             text.Copy(output)
         ],
@@ -30,7 +30,7 @@ fn snapshotPackage(options registryOptions, root String) Result<snapshotReport, 
         discard error
         return failureResult<snapshotReport>(
             .CompilerUnavailable,
-            "could not start compiler: " + options.compiler
+            "could not start compiler: " + compiler
         )
     }
     if result.ExitCode != 0 {
@@ -294,7 +294,7 @@ fn publishRegistry(options registryOptions) Result<String, failure> {
             "could not create package snapshot directory"
         )
     }
-    const report = snapshotPackage(options, temporary) else error {
+    const report = snapshotAt(options.compiler, options.project, temporary) else error {
         discard fs.RemoveTree(temporary, 16384, 128)
         return .Err(error)
     }

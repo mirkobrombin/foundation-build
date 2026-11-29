@@ -131,41 +131,41 @@ Except for `update`, arguments pass to `foundationc package` without a second ma
 update command fills the local registry mirror, then asks the compiler to resolve, fetch, and verify
 the new lock. Use `--compiler path` to select a compiler explicitly.
 
-## Registry
+## Publish with GitHub
 
-Publish the package described by a project manifest:
+Push the package commit to a public GitHub repository, then run this from the checkout:
+
+```sh
+foundation registry publish . --description "An example Foundation package"
+```
+
+Publishing requires Git and GitHub CLI. Foundation reuses the active GitHub login or starts the
+browser login. It snapshots the exact public commit, opens a pull request against the index, and
+prints its URL. The version becomes available after the index maintainers merge the pull request
+and the catalog workflow publishes it. The source repository remains the package store.
+
+Search and download public packages with Git, without signing in:
+
+```sh
+foundation registry search example
+foundation registry versions example.package
+foundation registry info example.package 1.0.0
+foundation registry documentation example.package 1.0.0
+foundation registry download example.package 1.0.0 -o path/to/package
+```
+
+For projects that declare dependencies from the `foundation` registry, build, check, and test use
+the same catalog. Use `foundation package update path/to/project` to resolve new versions.
+The download must match the package digest in the index and, for a locked project, in its lock.
+
+The default registry is `github:mirkobrombin/foundation-registry`. Use `--registry` or
+`FOUNDATION_REGISTRY_URL` to select another index or a self-hosted Foundation Registry. For the
+HTTP service, publish with its token and address:
 
 ```sh
 FOUNDATION_REGISTRY_TOKEN='publisher-token' \
-  ./build/foundation registry publish path/to/project \
-  --registry http://127.0.0.1:8080 \
-  --description 'Package description' \
-  --repository 'https://example.com/owner/project'
+  foundation registry publish . --registry http://127.0.0.1:8080
 ```
-
-The publisher asks `foundationc` for a canonical source snapshot, uploads every file with its
-SHA-256 digest, and commits the release only after the registry verifies the complete package.
-The token is read from `FOUNDATION_REGISTRY_TOKEN` and never passed as a command argument.
-
-Search the catalog and inspect a release:
-
-```sh
-./build/foundation registry search build
-./build/foundation registry versions example.package
-./build/foundation registry info example.package 1.0.0
-./build/foundation registry documentation example.package 1.0.0
-```
-
-Download a verified source snapshot into a new directory:
-
-```sh
-./build/foundation registry download example.package 1.0.0 \
-  -o path/to/package
-```
-
-`FOUNDATION_REGISTRY_URL` selects the server when `--registry` is omitted. The default is
-`http://127.0.0.1:8080`. A download verifies every file and the package digest before the output
-directory is made visible.
 
 ## License
 

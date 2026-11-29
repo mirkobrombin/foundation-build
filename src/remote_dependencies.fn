@@ -308,7 +308,7 @@ fn activeRegistryURL(options options) Result<String, failure> {
     if !text.IsEmpty(options.registry) return registryBase(options.registry)
     const configured = environmentValue(
         "FOUNDATION_REGISTRY_URL",
-        "http://127.0.0.1:8080"
+        githubDefault()
     ) else error {
         return .Err(error)
     }
@@ -416,6 +416,10 @@ fn packageVersions(
     base String,
     name String
 ) Result<own collections.List<registryRelease>, failure> {
+    if githubRegistry(base) {
+        const output = githubVersions(base, name) else error { return .Err(error) }
+        return decodeRegistryReleases(output)
+    }
     const encoded = percentEncode(name) else error {
         return .Err(error)
     }
@@ -614,23 +618,19 @@ fn appendRemoteRequirements(
     }
 }
 
-fn syncRemoteDependencies(options options) Result<Option<String>, failure> {
-    const initial = compilerRemoteRequirements(options, options.project) else error {
-        return .Err(error)
-    }
-    var pending = initial
-    if pending.IsEmpty() return .Ok(.None)
-    const base = activeRegistryURL(options) else error {
-        return .Err(error)
-    }
-    const root = remoteRegistryRoot() else error {
-        return .Err(error)
-    }
+fn stageActivePackages(
+    options options,
+    base String,
+    sharedRoot String,
+    mirror String,
+    $requirements own collections.List<remoteRequirement>
+) Result<void, failure> {
+    var pending = requirements
     var seen = collections.NewList<String>()
     var work u64 = 0
     while !pending.IsEmpty() {
         if work >= 4096 {
-            return protocolFailure<Option<String>>(
+            return protocolFailure<void>(
                 "remote package graph exceeds the work limit"
             )
         }
@@ -641,7 +641,7 @@ fn syncRemoteDependencies(options options) Result<Option<String>, failure> {
             Some(value): value
         }
         if requirement.registry != "foundation" {
-            return failureResult<Option<String>>(
+            return failureResult<void>(
                 .RegistryRejected,
                 "registry identity is not configured: " + requirement.registry
             )
@@ -657,18 +657,48 @@ fn syncRemoteDependencies(options options) Result<Option<String>, failure> {
         const packageRoot = cachedRegistryPackage(
             options,
             base,
-            root,
+            sharedRoot,
             requirement.name,
             version
         ) else error {
             return .Err(error)
+        }
+        if mirror != sharedRoot {
+            stageGithubMirror(options.compiler, mirror, requirement.name, version, packageRoot)
+            else error { return .Err(error) }
         }
         const dependencies = compilerRemoteRequirements(options, packageRoot) else error {
             return .Err(error)
         }
         appendRemoteRequirements(&pending, $dependencies)
     }
-    .Ok(.Some(root))
+    .Ok
+}
+
+
+fn stageGithubMirror(
+    compiler String,
+    mirror String,
+    name String,
+    version String,
+    packageRoot String
+) Result<void, failure> {
+    const parent = path.Join(mirror, name)
+    fs.CreateDirectory(parent) else {
+        return failureResult<void>(.CacheUnavailable, "could not create resolution directory")
+    }
+    const temporary = githubScratch(parent) else error { return .Err(error) }
+    const report = snapshotAt(compiler, packageRoot, temporary) else error {
+        discard fs.RemoveTree(temporary, 262144, 128)
+        return .Err(error)
+    }
+    discard report
+    fs.Rename(path.Join(temporary, "package"), path.Join(parent, version)) else {
+        discard fs.RemoveTree(temporary, 262144, 128)
+        return failureResult<void>(.CacheUnavailable, "could not stage package for resolution")
+    }
+    discard fs.RemoveEmptyDirectory(temporary)
+    .Ok
 }
 
 fn syncLockedDependencies(

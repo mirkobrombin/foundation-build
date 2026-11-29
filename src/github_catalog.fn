@@ -1,0 +1,157 @@
+package foundation.build
+
+import std.fs
+import std.json
+import std.path
+import std.text
+
+struct githubSource {
+    repository String
+    commit String
+    directory String
+}
+
+fn githubComponent(value String) bool {
+    if githubID(value, true) return true
+    const plus = match text.Find(value, "+") { Some(value): value None: { return false } }
+    githubID(protocolSlice(value, 0, plus), true) &&
+        githubID(protocolSlice(value, plus + 1, text.ByteLen(value)), true)
+}
+
+fn githubCatalogFile(base String, file String) Result<String, failure> {
+    const repository = githubRepo(base) else error { return .Err(error) }
+    const root = cacheRoot() else error { return .Err(error) }
+    fs.CreateDirectory(root) else {
+        return failureResult<String>(.CacheUnavailable, "could not create registry cache")
+    }
+    const temporary = githubScratch(root) else error { return .Err(error) }
+    const output = readGithubCatalog(temporary, repository, file)
+    discard fs.RemoveTree(temporary, 262144, 128)
+    output
+}
+
+fn readGithubCatalog(
+    temporary String,
+    repository String,
+    file String
+) Result<String, failure> {
+    runPublicGit(["init", "--quiet", "--template="], temporary) else error {
+        return .Err(error)
+    }
+    runPublicGit(["fetch", "--quiet", "--depth=1",
+            "https://github.com/" + repository + ".git", "refs/heads/catalog"], temporary)
+    else error { return .Err(error) }
+    publicGit(["show", "FETCH_HEAD:" + file], temporary)
+}
+
+fn githubReleaseFile(
+    base String,
+    name String,
+    version String,
+    file String
+) Result<String, failure> {
+    if !githubID(name, true) || !githubComponent(version) {
+        return protocolFailure<String>("invalid package name or version")
+    }
+    githubCatalogFile(base, "packages/" + name + "/" + version + "/" + file)
+}
+
+fn githubVersions(base String, name String) Result<String, failure> {
+    if !githubID(name, true) return protocolFailure<String>("invalid package name")
+    githubCatalogFile(base, "packages/" + name + "/index.json")
+}
+
+fn githubSearch(base String, query String) Result<String, failure> {
+    const source = githubCatalogFile(base, "index.json") else error { return .Err(error) }
+    const value = json.Parse(source) else {
+        return protocolFailure<String>("invalid GitHub package index")
+    }
+    var values = match value {
+        Array(array): array
+        _: { return protocolFailure<String>("invalid GitHub package index") }
+    }
+    var matches = json.NewArray()
+    while values.Len() != 0 && matches.Len() < 100 {
+        const item = match values.PopFront() {
+            Some(value): value
+            None: panic("GitHub catalog array invariant failed")
+        }
+        const object = jsonObject($item) else error { return .Err(error) }
+        var decoded = object
+        const name = jsonText(decoded.Take("name")) else error { return .Err(error) }
+        const description = jsonText(decoded.Take("description")) else error { return .Err(error) }
+        if text.Contains(name, query) || text.Contains(description, query) {
+            setJson(&decoded, "name", .Text(name)) else error { return .Err(error) }
+            setJson(&decoded, "description", .Text(description)) else error { return .Err(error) }
+            matches.Add(.Object(decoded))
+        }
+    }
+    const result = json.Stringify(.Array(matches)) else {
+        return protocolFailure<String>("could not encode GitHub search results")
+    }
+    .Ok(result)
+}
+
+fn githubRegistryRead(options registryOptions) Result<String, failure> {
+    match options.command {
+        Search: githubSearch(options.registry, options.query)
+        Versions: githubVersions(options.registry, options.name)
+        Info: githubReleaseFile(options.registry, options.name, options.version, "release.json")
+        Documentation: githubReleaseFile(
+            options.registry, options.name, options.version, "documentation.md"
+        )
+        _: panic("GitHub registry read command invariant failed")
+    }
+}
+
+fn githubDownloadSnapshot(
+    options registryOptions,
+    root String,
+    release registryRelease
+) Result<void, failure> {
+    const repository = path.Join(root, "source")
+    fs.CreateDirectory(repository) else {
+        return failureResult<void>(.OutputUnavailable, "could not create GitHub checkout")
+    }
+    githubCheckout(repository, release.source.repository, release.source.commit,
+        release.source.directory) else error {
+        return .Err(error)
+    }
+    const directory = githubPackageRoot(repository, release.source.directory) else error {
+        return .Err(error)
+    }
+    const report = snapshotAt(options.compiler, directory, root) else error {
+        return .Err(error)
+    }
+    if report.name != release.name || report.version != release.version ||
+        report.digest != release.digest || report.files != release.files {
+        return protocolFailure<void>("GitHub source does not match the registry release")
+    }
+    fs.Rename(path.Join(root, "package"), options.output) else {
+        return verifyDownloadedPackage(options.compiler, options.output, release)
+    }
+    .Ok
+}
+
+fn githubDownload(options registryOptions) Result<String, failure> {
+    const release = registryReleaseFor(options.registry, options.name, options.version)
+    else error { return .Err(error) }
+    const kind = fs.Kind(options.output) else {
+        return failureResult<String>(.OutputUnavailable, "could not inspect package destination")
+    }
+    match kind {
+        Missing: {}
+        _: {
+            return failureResult<String>(.OutputUnavailable, "package destination already exists")
+        }
+    }
+    const parent = path.Parent(options.output)
+    fs.CreateDirectory(parent) else {
+        return failureResult<String>(.OutputUnavailable, "could not create download parent")
+    }
+    const temporary = githubScratch(parent) else error { return .Err(error) }
+    const result = githubDownloadSnapshot(options, temporary, release)
+    discard fs.RemoveTree(temporary, 262144, 128)
+    result else error { return .Err(error) }
+    .Ok("downloaded " + options.name + " " + options.version + " to " + options.output)
+}

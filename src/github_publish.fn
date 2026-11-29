@@ -1,0 +1,253 @@
+package foundation.build
+
+import std.bytes
+import std.fs
+import std.json
+import std.path
+import std.text
+
+fn githubCLI(arguments [String], directory String) Result<String, failure> {
+    const environment = ["GH_HOST=github.com"]
+    githubOutput("gh", arguments, directory, environment)
+}
+
+fn githubReleaseJSON(
+    report snapshotReport,
+    source githubSource,
+    options registryOptions
+) Result<String, failure> {
+    var object = json.NewObject()
+    setJson(&object, "schema", .Text("foundation.github.release/v1"))
+    else error { return .Err(error) }
+    setJson(&object, "name", .Text(text.Copy(report.name))) else error { return .Err(error) }
+    setJson(&object, "version", .Text(text.Copy(report.version))) else error { return .Err(error) }
+    setJson(&object, "digest", .Text(text.Copy(report.digest))) else error { return .Err(error) }
+    setJson(&object, "repository", .Text(text.Copy(source.repository)))
+    else error { return .Err(error) }
+    setJson(&object, "commit", .Text(text.Copy(source.commit))) else error { return .Err(error) }
+    setJson(&object, "directory", .Text(text.Copy(source.directory)))
+    else error { return .Err(error) }
+    setJson(&object, "description", .Text(text.Copy(options.description)))
+    else error { return .Err(error) }
+    setJson(&object, "license", .Text(text.Copy(options.license))) else error { return .Err(error) }
+    stringifyJson($object)
+}
+
+fn sourceRepository(value String) Result<String, failure> {
+    if githubRepoValid(value) return .Ok(text.Copy(value))
+    var start u64 = 0
+    if text.StartsWith(value, "https://github.com/") { start = 19 }
+    if text.StartsWith(value, "git@github.com:") { start = 15 }
+    if text.StartsWith(value, "ssh://git@github.com/") { start = 21 }
+    if start == 0 return protocolFailure<String>("package origin must be a GitHub repository")
+    var end = text.ByteLen(value)
+    if text.EndsWith(value, ".git") { end -= 4 }
+    if end <= start return protocolFailure<String>("invalid package origin")
+    const repository = protocolSlice(value, start, end)
+    if !githubRepoValid(repository) return protocolFailure<String>("invalid package origin")
+    .Ok(repository)
+}
+
+fn githubDirectory(value String) Result<String, failure> {
+    var builder = text.NewBuilder()
+    var index u64 = 0
+    const length = text.ByteLen(value)
+    while index < length {
+        const byte = protocolByte(value, index)
+        if byte == 92 {
+            protocolWrite(&builder, "/") else error { return .Err(error) }
+        } else {
+            if byte > 127 return protocolFailure<String>("package directory must use ASCII")
+            protocolWriteCodePoint(&builder, byte) else error { return .Err(error) }
+        }
+        index += 1
+    }
+    const directory = builder.Finish() else {
+        return protocolFailure<String>("could not prepare package directory")
+    }
+    .Ok(directory)
+}
+
+fn localGithubSource(options registryOptions, project String) Result<githubSource, failure> {
+    const root = publicGit(["rev-parse", "--show-toplevel"], project)
+    else error { return .Err(error) }
+    const absolute = fs.Canonicalize(root) else {
+        return protocolFailure<githubSource>("could not resolve checkout path")
+    }
+    const relative = path.Relative(absolute, project) else {
+        return protocolFailure<githubSource>("package is outside the Git checkout")
+    }
+    const directory = githubDirectory(relative) else error { return .Err(error) }
+    const commit = publicGit(["rev-parse", "HEAD"], project) else error { return .Err(error) }
+    if !githubCommit(commit) return protocolFailure<githubSource>("invalid Git commit")
+    const dirty = publicGit(["status", "--porcelain", "--untracked-files=no", "--", "."], project)
+    else error { return .Err(error) }
+    if dirty != "" return protocolFailure<githubSource>("commit package changes before publishing")
+    const origin = if options.repository == "" {
+        publicGit(["remote", "get-url", "origin"], project)
+    } else {
+        .Ok(text.Copy(options.repository))
+    }
+    const remote = origin else error { return .Err(error) }
+    const repository = sourceRepository(remote) else error { return .Err(error) }
+    .Ok(githubSource { repository = repository commit = commit directory = directory })
+}
+
+fn githubIndexFork(index String, login String, directory String) Result<String, failure> {
+    const slash = match text.Find(index, "/") {
+        Some(value): value
+        None: panic("GitHub index invariant failed")
+    }
+    if githubEqual(protocolSlice(index, 0, slash), login) return .Ok(text.Copy(index))
+    const fork = login + protocolSlice(index, slash, text.ByteLen(index))
+    const existing = githubCLI(["api", "repos/" + fork, "--jq", ".parent.full_name"], directory)
+    const parent = match existing {
+        Ok(value): value
+        Err(error): {
+            discard error
+            runGithubCLI(["repo", "fork", text.Copy(index), "--clone=false", "--remote=false",
+                    "--default-branch-only"], directory) else failure {
+                return .Err(failure)
+            }
+            const value = githubCLI(["api", "repos/" + fork, "--jq", ".parent.full_name"],
+                directory) else failure {
+                return .Err(failure)
+            }
+            value
+        }
+    }
+    if !githubEqual(parent, index) {
+        return protocolFailure<String>("GitHub fork has the wrong parent")
+    }
+    .Ok(fork)
+}
+
+fn githubCreateEntry(
+    fork String,
+    head String,
+    branch String,
+    entry String,
+    content String,
+    directory String
+) Result<void, failure> {
+    const encodedEntry = percentEncodePath(entry) else error { return .Err(error) }
+    const endpoint = "repos/" + fork + "/contents/" + encodedEntry
+    const existing = githubCLI(["api", "--method", "GET", text.Copy(endpoint),
+            "-f", "ref=" + branch, "-H", "Accept: application/vnd.github.raw+json"], directory)
+    match existing {
+        Ok(value): {
+            if value != content return protocolFailure<void>("publication branch differs")
+            return .Ok
+        }
+        Err(error): { discard error }
+    }
+    const branchRef = "repos/" + fork + "/git/ref/heads/" + branch
+    const current = githubCLI(["api", branchRef, "--jq", ".object.sha"], directory)
+    match current {
+        Ok(value): {
+            if value != head return protocolFailure<void>("publication branch already differs")
+        }
+        Err(error): {
+            discard error
+            runGithubCLI(["api", "--method", "POST", "repos/" + fork + "/git/refs",
+                    "-f", "ref=refs/heads/" + branch, "-f", "sha=" + head], directory)
+            else failure { return .Err(failure) }
+        }
+    }
+    const raw = bytes.FromText(content)
+    const encoded = bytes.EncodeBase64(raw) else {
+        return protocolFailure<void>("could not encode GitHub publication")
+    }
+    runGithubCLI(["api", "--method", "PUT", endpoint, "-f", "branch=" + branch,
+            "-f", "message=publish " + entry, "-f", "content=" + encoded], directory)
+    else error { return .Err(error) }
+    .Ok
+}
+
+fn githubPullRequest(
+    index String,
+    report snapshotReport,
+    source githubSource,
+    content String,
+    directory String
+) Result<String, failure> {
+    const environment [0]String = []
+    const status = githubCommand("gh", ["auth", "status", "--hostname", "github.com"],
+        directory, environment) else error { return .Err(error) }
+    if status.ExitCode != 0 {
+        githubLogin() else error { return .Err(error) }
+    }
+    const login = githubCLI(["api", "--hostname", "github.com", "user", "--jq", ".login"],
+        directory) else error { return .Err(error) }
+    if !githubID(login, false) return protocolFailure<String>("invalid GitHub login")
+    const endpoint = "repos/" + index + "/pulls"
+    const branch = "publish/" + report.name + "/" + report.version + "-" + source.commit
+    const head = login + ":" + branch
+    const previous = githubCLI(["api", "--method", "GET", text.Copy(endpoint),
+            "-f", "head=" + head, "-f", "state=open", "--jq", ".[0].html_url // empty"],
+        directory) else error { return .Err(error) }
+    const tip = githubCLI(["api", "repos/" + index + "/git/ref/heads/main",
+            "--jq", ".object.sha"], directory) else error { return .Err(error) }
+    if !githubCommit(tip) return protocolFailure<String>("invalid GitHub index revision")
+    const fork = githubIndexFork(index, login, directory) else error { return .Err(error) }
+    if !githubEqual(fork, index) {
+        runGithubCLI(["repo", "sync", text.Copy(fork), "--source", text.Copy(index),
+                "--branch", "main"], directory) else error { return .Err(error) }
+    }
+    const entry = "index/" + report.name + "/" + report.version + ".json"
+    githubCreateEntry(fork, tip, branch, entry, content, directory) else error {
+        return .Err(error)
+    }
+    if previous != "" return .Ok(previous)
+    const title = "publish " + report.name + " " + report.version
+    githubCLI(["api", "--method", "POST", endpoint, "-f", "title=" + title,
+            "-f", "head=" + head, "-f", "base=main",
+            "-f", "body=Package source: https://github.com/" + source.repository +
+            "/tree/" + source.commit, "--jq", ".html_url"], directory)
+}
+
+fn prepareGithubPublication(
+    options registryOptions,
+    index String,
+    source githubSource,
+    temporary String
+) Result<String, failure> {
+    const checkout = path.Join(temporary, "source")
+    fs.CreateDirectory(checkout) else {
+        return failureResult<String>(.OutputUnavailable, "could not create GitHub checkout")
+    }
+    githubCheckout(checkout, source.repository, source.commit, source.directory) else error {
+        return .Err(error)
+    }
+    const packageRoot = githubPackageRoot(checkout, source.directory)
+    else error { return .Err(error) }
+    const report = snapshotAt(options.compiler, packageRoot, temporary)
+    else error { return .Err(error) }
+    if !githubID(report.name, true) || !githubComponent(report.version) {
+        return protocolFailure<String>("package name or version is not valid for the index")
+    }
+    const content = githubReleaseJSON(report, source, options) else error { return .Err(error) }
+    githubPullRequest(index, report, source, content, temporary)
+}
+
+fn publishGithub(options registryOptions) Result<String, failure> {
+    const index = githubRepo(options.registry) else error { return .Err(error) }
+    const project = fs.Canonicalize(options.project) else {
+        return protocolFailure<String>("could not resolve package path")
+    }
+    const source = localGithubSource(options, project) else error { return .Err(error) }
+    const cache = cacheRoot() else error { return .Err(error) }
+    fs.CreateDirectory(cache) else {
+        return failureResult<String>(.CacheUnavailable, "could not create registry cache")
+    }
+    const temporary = githubScratch(cache) else error { return .Err(error) }
+    const result = prepareGithubPublication(options, index, source, temporary)
+    discard fs.RemoveTree(temporary, 262144, 128)
+    result
+}
+
+fn runGithubCLI(arguments [String], directory String) Result<void, failure> {
+    const result = githubCLI(arguments, directory) else error { return .Err(error) }
+    discard result
+    .Ok
+}

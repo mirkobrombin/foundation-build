@@ -59,6 +59,11 @@ fn clientErrorMessage(value httpx.ClientError<httpx.NetworkError>) String {
 }
 
 fn registryBase(value String) Result<String, failure> {
+    if githubRegistry(value) {
+        const repository = githubRepo(value) else error { return .Err(error) }
+        discard repository
+        return .Ok(text.Copy(value))
+    }
     if !text.StartsWith(value, "http://") {
         return failureResult<String>(
             .InvalidArguments,

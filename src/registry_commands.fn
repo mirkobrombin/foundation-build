@@ -37,6 +37,13 @@ fn executeRegistry(args [String]) Result<String, failure> {
     const options = parseRegistryOptions(args) else error {
         return .Err(error)
     }
+    if githubRegistry(options.registry) {
+        return match options.command {
+            Publish: publishGithub(options)
+            Download: githubDownload(options)
+            _: githubRegistryRead(options)
+        }
+    }
     match options.command {
         Publish: publishRegistry(options)
         Download: downloadRegistry(options)

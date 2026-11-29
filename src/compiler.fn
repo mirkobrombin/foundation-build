@@ -1,6 +1,7 @@
 package foundation.build
 
 import std.collections
+import std.fs
 import std.io
 import std.process
 import std.text
@@ -314,9 +315,38 @@ fn prepareProject(options options) Result<void, failure> {
 }
 
 fn updateProjectLock(options options) Result<void, failure> {
-    const registry = syncRemoteDependencies(options) else error {
+    const requirements = compilerRemoteRequirements(options, options.project) else error {
         return .Err(error)
     }
+    if requirements.IsEmpty() return resolveProjectLock(options, .None)
+    const base = activeRegistryURL(options) else error { return .Err(error) }
+    const root = remoteRegistryRoot() else error { return .Err(error) }
+    if !githubRegistry(base) {
+        stageActivePackages(options, base, root, root, $requirements) else error {
+            return .Err(error)
+        }
+        return resolveProjectLock(options, .Some(root))
+    }
+    const mirror = githubScratch(root) else error { return .Err(error) }
+    const result = resolveGithubLock(options, base, root, mirror, $requirements)
+    discard fs.RemoveTree(mirror, 262144, 128)
+    result
+}
+
+fn resolveGithubLock(
+    options options,
+    base String,
+    root String,
+    mirror String,
+    $requirements own collections.List<remoteRequirement>
+) Result<void, failure> {
+    stageActivePackages(options, base, root, mirror, $requirements) else error {
+        return .Err(error)
+    }
+    resolveProjectLock(options, .Some(text.Copy(mirror)))
+}
+
+fn resolveProjectLock(options options, registry Option<String>) Result<void, failure> {
     runPackageCommand(options, "resolve", registry) else error {
         return .Err(error)
     }

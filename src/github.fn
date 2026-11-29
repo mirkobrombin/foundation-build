@@ -157,7 +157,10 @@ fn githubCheckout(
     const entries = publicGit(["--literal-pathspecs", "ls-tree", "-r", text.Copy(revision),
             "--", text.Copy(packageDirectory)], directory) else error { return .Err(error) }
     githubTreeModes(entries) else error { return .Err(error) }
-    runPublicGit(["checkout", "--quiet", "--detach", revision], directory) else error {
+    runPublicGit([
+            "--literal-pathspecs", "checkout", "--quiet", revision, "--",
+            text.Copy(packageDirectory)
+        ], directory) else error {
         return .Err(error)
     }
     .Ok

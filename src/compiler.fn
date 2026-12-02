@@ -96,7 +96,8 @@ fn addCompilerArgument(
 
 fn addNativeArguments(
     &command process.Command,
-    options options
+    options options,
+    absolute bool
 ) Result<void, failure> {
     var inputs = options.nativeInputs.Values()
     while !inputs.IsEmpty() {
@@ -104,7 +105,11 @@ fn addNativeArguments(
             return .Err(error)
         }
         const input = requiredArgument(inputs.PopFront())
-        addCompilerArgument(&command, input) else error {
+        const argument = if absolute { existingPath(input) } else {.Ok(input) }
+        const resolved = argument else error {
+            return .Err(error)
+        }
+        addCompilerArgument(&command, resolved) else error {
             return .Err(error)
         }
     }
@@ -121,9 +126,21 @@ fn addNativeArguments(
     .Ok
 }
 
+fn existingPath(value String) Result<String, failure> {
+    const resolved = fs.Canonicalize(value) else error {
+        discard error
+        return .Err(failure {
+            kind = .InvalidProject
+            message = "path does not exist: " + value
+        })
+    }
+    .Ok(resolved)
+}
+
 fn openCompilerCommand(
     options options,
-    commandName String
+    commandName String,
+    project String
 ) Result<own process.Command, failure> {
     const opened = process.Open(
         text.Copy(options.compiler),
@@ -139,14 +156,14 @@ fn openCompilerCommand(
     addCompilerArgument(&command, text.Copy(commandName)) else error {
         return .Err(error)
     }
-    addCompilerArgument(&command, text.Copy(options.project)) else error {
+    addCompilerArgument(&command, text.Copy(project)) else error {
         return .Err(error)
     }
     .Ok(command)
 }
 
 fn runCompiler(options options, outputPath String) Result<void, failure> {
-    const opened = openCompilerCommand(options, "build") else error {
+    const opened = openCompilerCommand(options, "build", options.project) else error {
         return .Err(error)
     }
     var command = opened
@@ -158,7 +175,7 @@ fn runCompiler(options options, outputPath String) Result<void, failure> {
     addCompilerArgument(&command, text.Copy(options.backend)) else error {
         return .Err(error)
     }
-    addNativeArguments(&command, options) else error { return .Err(error) }
+    addNativeArguments(&command, options, false) else error { return .Err(error) }
     const output = command.Capture() else error {
         discard error
         return failureResult<void>(
@@ -179,10 +196,28 @@ fn runCompiler(options options, outputPath String) Result<void, failure> {
 }
 
 fn runCompilerCommand(options options, command String) Result<void, failure> {
-    const opened = openCompilerCommand(options, command) else error {
+    const inPackage = command == "test"
+    const project = if inPackage {
+        existingPath(options.project)
+    } else {
+        .Ok(text.Copy(options.project))
+    }
+    const resolvedProject = project else error {
+        return .Err(error)
+    }
+    const opened = openCompilerCommand(options, command, resolvedProject) else error {
         return .Err(error)
     }
     var processCommand = opened
+    if inPackage {
+        processCommand.SetWorkingDirectory(text.Copy(resolvedProject)) else error {
+            discard error
+            return failureResult<void>(
+                .InvalidProject,
+                "could not enter the project directory: " + resolvedProject
+            )
+        }
+    }
     addCompilerArgument(&processCommand, "--backend") else error {
         return .Err(error)
     }
@@ -192,7 +227,7 @@ fn runCompilerCommand(options options, command String) Result<void, failure> {
     ) else error {
         return .Err(error)
     }
-    addNativeArguments(&processCommand, options) else error {
+    addNativeArguments(&processCommand, options, inPackage) else error {
         return .Err(error)
     }
     const output = processCommand.Capture() else error {

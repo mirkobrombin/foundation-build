@@ -142,14 +142,17 @@ fn githubDownload(options registryOptions) Result<String, failure> {
     match kind {
         Missing: {}
         _: {
-            return failureResult<String>(.OutputUnavailable, "package destination already exists")
+            verifyDownloadedPackage(options.compiler, options.output, release) else error {
+                return .Err(error)
+            }
+            return .Ok("verified " + options.name + " " + options.version + " at " + options.output)
         }
     }
     const parent = path.Parent(options.output)
     fs.CreateDirectory(parent) else {
         return failureResult<String>(.OutputUnavailable, "could not create download parent")
     }
-    const temporary = githubScratch(parent) else error { return .Err(error) }
+    const temporary = githubScratch(path.Parent(parent)) else error { return .Err(error) }
     const result = githubDownloadSnapshot(options, temporary, release)
     discard fs.RemoveTree(temporary, 262144, 128)
     result else error { return .Err(error) }

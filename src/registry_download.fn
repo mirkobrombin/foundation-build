@@ -256,10 +256,10 @@ fn downloadRegistry(options registryOptions) Result<String, failure> {
     match kind {
         Missing: {}
         _: {
-            return failureResult<String>(
-                .OutputUnavailable,
-                "package destination already exists: " + options.output
-            )
+            verifyDownloadedPackage(options.compiler, options.output, release) else error {
+                return .Err(error)
+            }
+            return .Ok("verified " + options.name + " " + options.version + " at " + options.output)
         }
     }
     const parent = path.Parent(options.output)
@@ -269,7 +269,7 @@ fn downloadRegistry(options registryOptions) Result<String, failure> {
             "could not create package destination parent"
         )
     }
-    const absoluteParent = fs.Canonicalize(parent) else {
+    const absoluteParent = fs.Canonicalize(path.Parent(parent)) else {
         return failureResult<String>(
             .OutputUnavailable,
             "could not resolve package destination parent"

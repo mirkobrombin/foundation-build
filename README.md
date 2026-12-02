@@ -70,6 +70,18 @@ member api services/api
 member worker services/worker
 ```
 
+A member that is a library, with no `main`, adds `library` after its path:
+
+```text
+format foundation.workspace/v1
+member core core library
+member daemon daemon
+```
+
+`build` and `install` check a library member instead of linking it. `check` and `test` treat it
+like any other member. Tests run in their member's directory, so fixture paths are relative to the
+package.
+
 The member list does not duplicate package dependencies. Each project's `foundation.package`
 remains the only dependency declaration, and `foundationc` remains responsible for resolving it.
 

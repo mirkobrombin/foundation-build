@@ -10,6 +10,7 @@ import std.text
 struct workspaceMember {
     name String
     project String
+    library bool
 }
 
 struct workspace {
@@ -97,11 +98,31 @@ fn parseMember(
         Some(value): value
     }
     const name = workspaceSlice(payload, 0, separator)
-    const memberPath = trimWorkspaceLine(workspaceSlice(
+    const rest = trimWorkspaceLine(workspaceSlice(
             payload,
             separator + 1,
             text.ByteLen(payload)
         ))
+    const kindSeparator = text.Find(rest, " ")
+    const library = match kindSeparator {
+        None: false
+        Some(position): {
+            const kind = trimWorkspaceLine(
+                workspaceSlice(rest, position + 1, text.ByteLen(rest))
+            )
+            if kind != "library" {
+                return .Err(failure {
+                    kind = .InvalidProject
+                    message = "workspace member kind must be library: " + kind
+                })
+            }
+            true
+        }
+    }
+    const memberPath = match kindSeparator {
+        None: rest
+        Some(position): workspaceSlice(rest, 0, position)
+    }
     if !validMemberName(name) || text.IsEmpty(memberPath) || text.Contains(memberPath, " ") {
         return .Err(failure {
             kind = .InvalidProject
@@ -141,7 +162,7 @@ fn parseMember(
             message = "workspace member is outside the workspace: " + memberPath
         })
     }
-    members.PushFront(workspaceMember { name = name project = project })
+    members.PushFront(workspaceMember { name = name project = project library = library })
     .Ok
 }
 

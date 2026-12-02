@@ -17,8 +17,14 @@ fn copyMemberOptions(base options, member workspaceMember, outputRoot String) ow
         Build: path.Join(outputRoot, executableName(member.name))
         _: text.Copy(base.output)
     }
+    const command = match base.command {
+        Build: if member.library { commandKind.Check } else { commandKind.Build }
+        Install: if member.library { commandKind.Check } else { commandKind.Install }
+        Check: commandKind.Check
+        Test: commandKind.Test
+    }
     own options {
-        command = base.command
+        command = command
         project = text.Copy(member.project)
         output = output
         compiler = text.Copy(base.compiler)

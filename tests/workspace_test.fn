@@ -119,3 +119,50 @@ test "workspace reports every member failure" {
             "alpha: checked alpha\nzeta: compiler exited with a failure")
     }
 }
+
+test "workspace members can be marked as libraries" {
+    const root = fs.Canonicalize("examples/workspace") else error {
+        discard error
+        fail("expected workspace fixture")
+    }
+    const parsed = parseWorkspace(
+        root,
+        "format foundation.workspace/v1\n" +
+        "member alpha alpha library\n" +
+        "member zeta zeta\n"
+    ) else error {
+        fail(error.message)
+    }
+    const workspace { root as workspaceRoot members } = parsed
+    discard workspaceRoot
+    var ordered = members
+    const first = requiredMember(ordered.PopFront())
+    const second = requiredMember(ordered.PopFront())
+    expect(first.library)
+    expect(!second.library)
+}
+
+test "workspace rejects unknown member kinds" {
+    const root = fs.Canonicalize("examples/workspace") else error {
+        discard error
+        fail("expected workspace fixture")
+    }
+    match parseWorkspace(root, "format foundation.workspace/v1\nmember alpha alpha plugin\n") {
+        Ok(found): {
+            discard found
+            fail("expected member kind failure")
+        }
+        Err(error): expect(error.message == "workspace member kind must be library: plugin")
+    }
+}
+
+test "library members are checked when a workspace builds" {
+    const member = workspaceMember { name = "core" project = "core" library = true }
+    var base = defaultOptions()
+    base.command = .Build
+    const memberOptions = copyMemberOptions(base, member, "out")
+    match memberOptions.command {
+        Check: {}
+        _: fail("expected a library member to be checked")
+    }
+}

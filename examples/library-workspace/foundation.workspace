@@ -1,2 +1,2 @@
 format foundation.workspace/v1
-member library library
+member library library library

@@ -129,6 +129,43 @@ test "registry release records retain compiler digest" {
     expect(decoded.files == 2)
 }
 
+fn catalogRelease(targets String) String {
+    "{" +
+    "\"schema\":\"foundation.github.catalog-release/v1\"," +
+    "\"name\":\"sample\"," +
+    "\"version\":\"0.1.0\"," +
+    "\"digest\":\"sha256:0123\"," +
+    "\"description\":\"Sample\"," +
+    "\"repository\":\"owner/sample\"," +
+    "\"commit\":\"0123456789abcdef0123456789abcdef01234567\"," +
+    "\"directory\":\".\"," +
+    "\"license\":\"MIT\"," +
+    "\"files\":2," +
+    targets +
+    "\"yanked\":false" +
+    "}"
+}
+
+test "catalog release records accept the targets they declare" {
+    const declared = catalogRelease("\"targets\":[\"linux\",\"macos\"],")
+    const decoded = decodeRegistryRelease(declared) else error {
+        fail(error.message)
+    }
+    expect(decoded.name == "sample")
+    const older = decodeRegistryRelease(catalogRelease("")) else error {
+        fail(error.message)
+    }
+    expect(older.version == "0.1.0")
+}
+
+test "catalog release records refuse an empty target list" {
+    const decoded = decodeRegistryRelease(catalogRelease("\"targets\":[],"))
+    match decoded {
+        Ok(value): fail("an empty target list was accepted")
+        Err(error): expect(error.message == "registry release declares no target")
+    }
+}
+
 test "compiler requirement reports retain registry constraints" {
     const decoded = decodeRemoteRequirements(
         "format foundation.package.requirements/v1\n" +

@@ -135,6 +135,29 @@ fn jsonBool($value Option<json.Value>) Result<bool, failure> {
     }
 }
 
+fn jsonTargets($value Option<json.Value>) Result<void, failure> {
+    const selected = match value {
+        None: {
+            return .Ok
+        }
+        Some(found): found
+    }
+    var names = match selected {
+        Array(array): array
+        _: {
+            return protocolFailure<void>("registry release targets are not a list")
+        }
+    }
+    if names.Len() == 0 return protocolFailure<void>("registry release declares no target")
+    while names.Len() > 0 {
+        const name = jsonText(names.PopFront()) else error {
+            return .Err(error)
+        }
+        if text.IsEmpty(name) return protocolFailure<void>("registry release target is empty")
+    }
+    .Ok
+}
+
 fn jsonObject($value json.Value) Result<own json.Object, failure> {
     match value {
         Object(object): .Ok(object)
@@ -340,6 +363,7 @@ fn decodeRegistryReleaseValue(
         const directory = jsonText(object.Take("directory")) else error { return .Err(error) }
         const yanked = jsonBool(object.Take("yanked")) else error { return .Err(error) }
         discard yanked
+        jsonTargets(object.Take("targets")) else error { return .Err(error) }
         if !githubRepoValid(repository) || !githubCommit(commit) {
             return protocolFailure<registryRelease>("invalid GitHub package source")
         }

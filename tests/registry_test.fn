@@ -131,19 +131,19 @@ test "registry release records retain compiler digest" {
 
 fn catalogRelease(targets String) String {
     "{" +
-    "\"schema\":\"foundation.github.catalog-release/v1\"," +
-    "\"name\":\"sample\"," +
-    "\"version\":\"0.1.0\"," +
-    "\"digest\":\"sha256:0123\"," +
-    "\"description\":\"Sample\"," +
-    "\"repository\":\"owner/sample\"," +
-    "\"commit\":\"0123456789abcdef0123456789abcdef01234567\"," +
-    "\"directory\":\".\"," +
-    "\"license\":\"MIT\"," +
-    "\"files\":2," +
-    targets +
-    "\"yanked\":false" +
-    "}"
+        "\"schema\":\"foundation.github.catalog-release/v1\"," +
+        "\"name\":\"sample\"," +
+        "\"version\":\"0.1.0\"," +
+        "\"digest\":\"sha256:0123\"," +
+        "\"description\":\"Sample\"," +
+        "\"repository\":\"owner/sample\"," +
+        "\"commit\":\"0123456789abcdef0123456789abcdef01234567\"," +
+        "\"directory\":\".\"," +
+        "\"license\":\"MIT\"," +
+        "\"files\":2," +
+        targets +
+        "\"yanked\":false" +
+        "}"
 }
 
 test "catalog release records accept the targets they declare" {

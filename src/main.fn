@@ -1,12 +1,17 @@
 package foundation.build
 
+import std.format
 import std.io
+import std.text
+import std.time
 
 fn usage() String {
     "usage:\n" +
         "  foundation build [project] [-o output] [--backend llvm|c] " +
         "[--native path] [--native-link name] [--compiler path] " +
-        "[--registry URL] [--no-cache] [--jobs count]\n" +
+        "[--registry URL] [--no-cache] [--jobs count] [--explain] [--timings] " +
+        "[--target platform] [--triple triple] [--sysroot path] [--cc path] " +
+        "[--library static|shared] [--pic]\n" +
         "  foundation check [project] [--compiler path] [--registry URL] " +
         "[--jobs count]\n" +
         "  foundation install [project] [--name executable] [--prefix path] " +
@@ -25,44 +30,78 @@ fn printFailure(value failure) void {
     discard io.WriteStderrText("foundation: " + value.message + "\n")
 }
 
+fn buildTimestamp(options options) u64 {
+    if !options.timings return 0
+    time.MonotonicNow().Nanoseconds()
+}
+
+fn reportBuildTime(options options, start u64, phase String) void {
+    if start == 0 return
+    const elapsed = (time.MonotonicNow().Nanoseconds() - start) / 1000000
+    discard io.WriteStderrText("foundation: " + options.project + ": " +
+        phase + " " + format.U64(elapsed) + " ms\n")
+}
+
+fn explainBuild(options options, message String) void {
+    if options.explain {
+        discard io.WriteStderrText("foundation: " + options.project + ": " + message + "\n")
+    }
+}
+
 fn buildSingleProject(options options) Result<bool, failure> {
-    prepareProject(options) else error {
+    const preparing = buildTimestamp(options)
+    const prepared = prepareProject(options)
+    reportBuildTime(options, preparing, "prepare dependencies")
+    prepared else error {
         return .Err(error)
     }
-    if !options.cache {
+    if !options.cache || !text.IsEmpty(options.library) || hasBuildTarget(options) {
+        const reason = if !options.cache { "disabled by --no-cache" } else {
+            if !text.IsEmpty(options.library) { "bypassed for a library bundle" } else {
+                "bypassed for an explicit target toolchain"
+            }
+        }
+        explainBuild(options, "artifact cache " + reason)
         runCompiler(options, options.output) else error {
             return .Err(error)
         }
         return .Ok(false)
     }
+    const hashing = buildTimestamp(options)
     const version = compilerVersion(options) else error {
         return .Err(error)
     }
     const key = digestProject(options, version) else error {
         return .Err(error)
     }
-    const cached = buildWithCache(options, key) else error {
-        return .Err(error)
-    }
-    .Ok(cached)
+    reportBuildTime(options, hashing, "fingerprint inputs")
+    buildWithCache(options, key)
 }
 
 fn executeSingle(options options) Result<String, failure> {
     match options.command {
         Build: {
-            const cached = buildSingleProject(options) else error {
+            const start = buildTimestamp(options)
+            const built = buildSingleProject(options)
+            reportBuildTime(options, start, "total")
+            const cached = built else error {
                 return .Err(error)
             }
             const state = if cached { "cached" } else { "built" }
             .Ok(state + " " + options.output)
         }
         Check: {
+            if options.explain {
+                explainBuild(options, "workspace library checked without linking an artifact")
+            }
+            const start = buildTimestamp(options)
             prepareProject(options) else error {
                 return .Err(error)
             }
             runPackageCommand(options, "check", .None) else error {
                 return .Err(error)
             }
+            reportBuildTime(options, start, "check total")
             .Ok("checked " + options.project)
         }
         Install: installProject(options)
@@ -84,7 +123,14 @@ fn execute(options options) Result<String, failure> {
     }
     match discovered {
         None: executeSingle(options)
-        Some(found): executeWorkspace(options, $found)
+        Some(found): {
+            if !text.IsEmpty(options.library) {
+                discard found
+                return failureResult<String>(
+                    .InvalidArguments, "--library requires a package path")
+            }
+            executeWorkspace(options, $found)
+        }
     }
 }
 
@@ -110,7 +156,9 @@ fn main(args [String]) i32 {
         discard io.WriteStderrText(usage())
         return 2
     }
-    const result = execute(parsed) else error {
+    var selected = parsed
+    selected.compiler = installedCompiler(selected.compiler)
+    const result = execute(selected) else error {
         printFailure(error)
         return 1
     }

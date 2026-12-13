@@ -78,7 +78,7 @@ fn defaultRegistryOptions(command registryCommand) Result<own registryOptions, f
         version = ""
         output = ""
         registry = registry
-        compiler = "foundationc"
+        compiler = installedCompiler("foundationc")
         description = ""
         repository = ""
         license = "MIT OR Apache-2.0"

@@ -48,6 +48,54 @@ Native input contents and link names are part of the build cache key.
 `~/.cache/foundation/build`. A failed compiler run is never published, and a cache entry whose
 artifact digest does not match is rejected.
 
+### Target builds and libraries
+
+Pass the build platform, LLVM triple, sysroot and Clang driver to the compiler:
+
+```sh
+foundation build path/to/project -o build/app \
+  --target linux --triple aarch64-unknown-linux-gnu \
+  --sysroot /path/to/arm64-sysroot --cc /path/to/clang
+```
+
+`--target` also applies to package resolution. Set it explicitly when the
+package platform differs from the host, or declare the platform in the package
+manifest. `--compiler` selects `foundationc`; `--cc` selects the native C driver
+it invokes. When installed together, `foundation` can find `foundationc` in the
+same directory.
+
+```sh
+foundation build path/to/library --library shared -o build/library
+foundation build path/to/library --library static --pic -o build/library-pic
+```
+
+The output is the compiler's library bundle directory. Put native link
+dependencies in the manifest. `--library` takes a package path; regular
+workspace builds still check members marked as libraries. Library bundles and
+explicit target toolchains bypass the executable artifact cache.
+
+### Build reports
+
+```sh
+./build/foundation build path/to/project --explain --timings
+```
+
+`--explain` prints whether the artifact cache was bypassed, missed the current
+input fingerprint, or supplied a verified artifact. The fingerprint includes the
+compiler version, backend, project tree and native inputs. A miss reports the
+key it looked for. The cache keeps artifacts by key, so the report has no
+per-file history of changes between builds.
+
+`--timings` writes wall-clock milliseconds to stderr for dependency preparation,
+fingerprinting, cache lookup, artifact verification/publication and the compiler
+invocation, as applicable. Workspace builds include per-member times and a
+workspace wall-clock total. Members can overlap when `--jobs` exceeds one.
+
+A compiler that supports `FOUNDATION_BUILD_TIMINGS` also reports its frontend,
+emission and native link times. On Linux and macOS it reports the compiler
+process's peak resident memory. This figure excludes the native compiler and
+linker subprocesses. Existing SDKs still get the outer build timings.
+
 Dependencies declared against the `foundation` registry are downloaded before resolution. Set
 `FOUNDATION_REGISTRY_URL` or pass `--registry URL` to select the server. The compiler reports the
 requirements and selects compatible versions; Foundation Build does not parse manifests or

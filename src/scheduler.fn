@@ -14,7 +14,14 @@ struct workspaceResult {
 
 fn copyMemberOptions(base options, member workspaceMember, outputRoot String) own options {
     const output = match base.command {
-        Build: path.Join(outputRoot, executableName(member.name))
+        Build: {
+            const name = if hasBuildTarget(base) {
+                text.Copy(member.name)
+            } else {
+                executableName(member.name)
+            }
+            path.Join(outputRoot, name)
+        }
         _: text.Copy(base.output)
     }
     const command = match base.command {
@@ -31,6 +38,12 @@ fn copyMemberOptions(base options, member workspaceMember, outputRoot String) ow
         registry = text.Copy(base.registry)
         backend = text.Copy(base.backend)
         cache = base.cache
+        explain = base.explain
+        timings = base.timings
+        target = text.Copy(base.target)
+        triple = text.Copy(base.triple)
+        sysroot = text.Copy(base.sysroot)
+        targetCompiler = text.Copy(base.targetCompiler)
         outputSeen = base.outputSeen
         jobs = base.jobs
         installName = match base.command {
@@ -136,13 +149,18 @@ task collectWorkspaceResults(
 }
 
 fn executeWorkspace(options options, $found own workspace) Result<String, failure> {
+    const start = buildTimestamp(options)
     const workspace { root members } = found
     discard root
     var pending = members
     const count = workspaceCount(pending.Len())
     const workers = if options.jobs < count { options.jobs } else { count }
     const outputRoot = if options.outputSeen {
-        workspaceOutputRoot(options.output)
+        if hasBuildTarget(options) {
+            text.Copy(options.output)
+        } else {
+            workspaceOutputRoot(options.output)
+        }
     } else {
         "build/foundation"
     }
@@ -161,5 +179,6 @@ fn executeWorkspace(options options, $found own workspace) Result<String, failur
     discard sender
     const results = $collecting.wait()
     pool.Shutdown()
+    reportBuildTime(options, start, "workspace total")
     workspaceReport($results)
 }

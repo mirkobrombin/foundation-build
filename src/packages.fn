@@ -65,17 +65,20 @@ fn executePackage(args [String]) Result<i32, failure> {
         })
     }
     if args[1] == "update" {
-        const options = packageUpdateOptions(args) else error {
+        const parsed = packageUpdateOptions(args) else error {
             return .Err(error)
         }
+        var options = parsed
+        options.compiler = installedCompiler(options.compiler)
         updateProjectLock(options) else error {
             return .Err(error)
         }
         return .Ok(0)
     }
-    const compiler = packageCompiler(args) else error {
+    const selected = packageCompiler(args) else error {
         return .Err(error)
     }
+    const compiler = installedCompiler(selected)
     const opened = process.Open(compiler, $process.DefaultOptions()) else error {
         discard error
         return .Err(failure {

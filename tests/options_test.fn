@@ -14,6 +14,8 @@ test "build options keep stable defaults" {
     expect(parsed.registry == "")
     expect(parsed.backend == "llvm")
     expect(parsed.cache)
+    expect(!parsed.explain)
+    expect(!parsed.timings)
     expect(parsed.nativeInputs.Values().IsEmpty())
     expect(parsed.nativeLinks.Values().IsEmpty())
 }
@@ -38,7 +40,9 @@ test "build options accept one explicit project" {
             "ssl",
             "--native-link",
             "crypto",
-            "--no-cache"
+            "--no-cache",
+            "--explain",
+            "--timings"
         ]) else error {
         fail(error.message)
     }
@@ -48,6 +52,8 @@ test "build options accept one explicit project" {
     expect(parsed.registry == "http://registry.internal")
     expect(parsed.backend == "c")
     expect(!parsed.cache)
+    expect(parsed.explain)
+    expect(parsed.timings)
     var inputs = parsed.nativeInputs.Values()
     expect(requiredArgument(inputs.PopFront()) == "native/provider.c")
     expect(requiredArgument(inputs.PopFront()) == "native/adapter.c")
@@ -230,4 +236,21 @@ test "native inputs change cache keys" {
         fail(error.message)
     }
     expect(plain != native)
+}
+
+test "build accepts target options for library bundles" {
+    const parsed = parseOptions([
+            "build", "sample", "--library", "static", "--pic",
+            "--target", "linux", "--triple", "aarch64-unknown-linux-gnu",
+            "--sysroot", "/target root", "--cc", "/host/clang", "-o", "out/library"
+        ]) else error {
+        fail(error.message)
+    }
+    expect(parsed.library == "static")
+    expect(parsed.pic)
+    expect(parsed.target == "linux")
+    expect(parsed.triple == "aarch64-unknown-linux-gnu")
+    expect(parsed.sysroot == "/target root")
+    expect(parsed.targetCompiler == "/host/clang")
+    expect(parsed.output == "out/library")
 }

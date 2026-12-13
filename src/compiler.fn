@@ -162,11 +162,17 @@ fn openCompilerCommand(
     .Ok(command)
 }
 
-fn runCompiler(options options, outputPath String) Result<void, failure> {
-    const opened = openCompilerCommand(options, "build", options.project) else error {
-        return .Err(error)
-    }
-    var command = opened
+fn addCompilerOption(&command process.Command, option String, value String) Result<void, failure> {
+    if text.IsEmpty(value) return .Ok
+    addCompilerArgument(&command, option) else error { return .Err(error) }
+    addCompilerArgument(&command, value)
+}
+
+fn addCompilerBuildArguments(
+    &command process.Command,
+    options options,
+    outputPath String
+) Result<void, failure> {
     addCompilerArgument(&command, "-o") else error { return .Err(error) }
     addCompilerArgument(&command, text.Copy(outputPath)) else error {
         return .Err(error)
@@ -175,8 +181,35 @@ fn runCompiler(options options, outputPath String) Result<void, failure> {
     addCompilerArgument(&command, text.Copy(options.backend)) else error {
         return .Err(error)
     }
+    addCompilerOption(&command, "--target", options.target) else error { return .Err(error) }
+    addCompilerOption(&command, "--triple", options.triple) else error { return .Err(error) }
+    addCompilerOption(&command, "--sysroot", options.sysroot) else error { return .Err(error) }
+    addCompilerOption(&command, "--cc", options.targetCompiler) else error { return .Err(error) }
+    addCompilerOption(&command, "--kind", options.library) else error { return .Err(error) }
+    if options.pic {
+        addCompilerArgument(&command, "--pic") else error { return .Err(error) }
+    }
     addNativeArguments(&command, options, false) else error { return .Err(error) }
-    const output = command.Capture() else error {
+    .Ok
+}
+
+fn runCompiler(options options, outputPath String) Result<void, failure> {
+    const kind = if text.IsEmpty(options.library) { "build" } else { "build-library" }
+    const opened = openCompilerCommand(options, kind, options.project) else error {
+        return .Err(error)
+    }
+    var command = opened
+    addCompilerBuildArguments(&command, options, outputPath) else error { return .Err(error) }
+    if options.timings {
+        command.AddEnvironment("FOUNDATION_BUILD_TIMINGS=1") else error {
+            discard error
+            return failureResult<void>(.CompilerUnavailable, "could not configure compiler timings")
+        }
+    }
+    const start = buildTimestamp(options)
+    const captured = command.Capture()
+    reportBuildTime(options, start, "compiler")
+    const output = captured else error {
         discard error
         return failureResult<void>(
             .CompilerUnavailable,
@@ -192,6 +225,12 @@ fn runCompiler(options options, outputPath String) Result<void, failure> {
         return .Err(failure)
     }
     forwardProcessOutput(options, output)
+    if options.timings && !options.streamOutput {
+        const report = output.StderrText() else { return .Ok }
+        if !text.IsEmpty(report) {
+            discard io.WriteStderrText("foundation: " + options.project + " (compiler)\n" + report)
+        }
+    }
     .Ok
 }
 
@@ -267,6 +306,7 @@ fn addCompilerPackageArguments(
         discard error
         return failureResult<void>(.CompilerFailed, "could not prepare package command")
     }
+    addCompilerOption(&processCommand, "--target", options.target) else error { return .Err(error) }
     match registry {
         None: {}
         Some(root): {

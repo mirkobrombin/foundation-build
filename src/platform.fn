@@ -1,6 +1,9 @@
 package foundation.build
 
+import std.fs
+import std.path
 import std.platform
+import std.process
 import std.text
 
 fn executableName(value String) String {
@@ -24,6 +27,17 @@ fn workspaceOutputRoot(value String) String {
             }
             root
         }
+        _: text.Copy(value)
+    }
+}
+
+fn installedCompiler(value String) String {
+    if value != "foundationc" return text.Copy(value)
+    const executable = process.Executable() else { return text.Copy(value) }
+    const candidate = path.Join(path.Parent(executable), executableName(value))
+    const kind = fs.Kind(candidate) else { return text.Copy(value) }
+    match kind {
+        File: candidate
         _: text.Copy(value)
     }
 }

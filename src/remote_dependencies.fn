@@ -249,18 +249,15 @@ fn compilerRemoteRequirements(
     options options,
     project String
 ) Result<own collections.List<remoteRequirement>, failure> {
-    const environment [0]String = []
-    const output = process.Run(
-        text.Copy(options.compiler),
-        ["package", "requirements", text.Copy(project)],
-        environment,
-        $process.DefaultOptions()
-    ) else error {
-        discard error
+    const opened = openCompilerCommand(options, "package", "requirements") else error {
+        return .Err(error)
+    }
+    var command = opened
+    addCompilerArgument(&command, text.Copy(project)) else error { return .Err(error) }
+    addCompilerOption(&command, "--target", options.target) else error { return .Err(error) }
+    const output = command.Capture() else {
         return failureResult<own collections.List<remoteRequirement>>(
-            .CompilerUnavailable,
-            "could not start compiler: " + options.compiler
-        )
+            .CompilerUnavailable, "package requirements could not run")
     }
     if output.ExitCode != 0 {
         return failureResult<own collections.List<remoteRequirement>>(

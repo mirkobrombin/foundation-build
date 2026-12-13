@@ -20,6 +20,14 @@ struct options {
     registry String
     backend String
     cache bool
+    explain bool = false
+    timings bool = false
+    target String = ""
+    triple String = ""
+    sysroot String = ""
+    targetCompiler String = ""
+    library String = ""
+    pic bool = false
     outputSeen bool
     jobs u64
     installName String
@@ -91,7 +99,7 @@ fn parsePathOption(
         return .Err(error)
     }
     if value == "-o" || value == "--output" {
-        result.output = executableName(selected)
+        result.output = text.Copy(selected)
         result.outputSeen = true
         return .Ok(.Some(index + 2))
     }
@@ -190,11 +198,65 @@ fn parseNativeOption(
     .Ok(.Some(index + 2))
 }
 
+fn parseBuildTargetOption(
+    args [String],
+    index usize,
+    &result options
+) Result<Option<usize>, failure> {
+    const option = argument(args, index)
+    if option == "--no-cache" {
+        result.cache = false
+        return .Ok(.Some(index + 1))
+    }
+    if option == "--explain" {
+        result.explain = true
+        return .Ok(.Some(index + 1))
+    }
+    if option == "--timings" {
+        result.timings = true
+        return .Ok(.Some(index + 1))
+    }
+    if option == "--pic" {
+        result.pic = true
+        return .Ok(.Some(index + 1))
+    }
+    if option != "--target" && option != "--triple" && option != "--sysroot" &&
+        option != "--cc" && option != "--library" {
+        return .Ok(.None)
+    }
+    const value = requiredOptionValue(args, index, option, "a value") else error {
+        return .Err(error)
+    }
+    if text.IsEmpty(value) {
+        return failureResult<Option<usize>>(.InvalidArguments, option + " requires a value")
+    }
+    if option == "--target" { result.target = text.Copy(value) }
+    if option == "--triple" { result.triple = text.Copy(value) }
+    if option == "--sysroot" { result.sysroot = text.Copy(value) }
+    if option == "--cc" { result.targetCompiler = text.Copy(value) }
+    if option == "--library" {
+        if value != "static" && value != "shared" {
+            return failureResult<Option<usize>>(
+                .InvalidArguments, "--library requires static or shared")
+        }
+        result.library = text.Copy(value)
+    }
+    .Ok(.Some(index + 2))
+}
+
+fn hasBuildTarget(value options) bool {
+    !text.IsEmpty(value.target) || !text.IsEmpty(value.triple) ||
+        !text.IsEmpty(value.sysroot) || !text.IsEmpty(value.targetCompiler)
+}
+
 fn optionAllowed(command commandKind, value String) bool {
     match command {
         Build: value == "-o" || value == "--output" || value == "--compiler" ||
             value == "--registry" || value == "--backend" ||
             value == "--no-cache" || value == "--jobs" ||
+            value == "--explain" || value == "--timings" ||
+            value == "--target" || value == "--triple" || value == "--sysroot" ||
+            value == "--cc" || value == "--library" || value == "--pic" ||
             value == "--native" || value == "--native-link"
         Check: value == "--compiler" || value == "--registry" || value == "--jobs"
         Install: value == "--compiler" || value == "--backend" ||
@@ -235,10 +297,15 @@ fn parseOptions(args [String]) Result<own options, failure> {
                 message = "option is not valid for this command: " + value
             })
         }
-        if value == "--no-cache" {
-            result.cache = false
-            index += 1
-            continue
+        const targetOption = parseBuildTargetOption(args, index, &result) else error {
+            return .Err(error)
+        }
+        match targetOption {
+            None: {}
+            Some(next): {
+                index = next
+                continue
+            }
         }
         const pathOption = parsePathOption(args, index, &result) else error {
             return .Err(error)
@@ -301,5 +368,23 @@ fn parseOptions(args [String]) Result<own options, failure> {
         index += 1
     }
 
+    finishBuildOptions(&result) else error { return .Err(error) }
     .Ok(result)
+}
+
+fn finishBuildOptions(&result options) Result<void, failure> {
+    if result.pic && result.library != "static" {
+        return failureResult<void>(.InvalidArguments, "--pic requires --library static")
+    }
+    if !text.IsEmpty(result.library) {
+        if !result.nativeLinks.Values().IsEmpty() {
+            return failureResult<void>(
+                .InvalidArguments, "put library native_link dependencies in foundation.package")
+        }
+        if !result.outputSeen { result.output = "build/foundation/library" }
+    }
+    if result.outputSeen && text.IsEmpty(result.library) && !hasBuildTarget(result) {
+        result.output = executableName(result.output)
+    }
+    .Ok
 }

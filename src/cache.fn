@@ -148,6 +148,7 @@ fn verifyCachedArtifact(artifact String, digestPath String) Result<void, failure
 }
 
 fn buildWithCache(options options, key String) Result<bool, failure> {
+    const lookup = buildTimestamp(options)
     const root = cacheRoot() else error {
         return .Err(error)
     }
@@ -163,17 +164,23 @@ fn buildWithCache(options options, key String) Result<bool, failure> {
         discard error
         return failureResult<bool>(.CacheUnavailable, "could not inspect cache entry")
     }
+    reportBuildTime(options, lookup, "cache lookup")
     match cached {
         File: {
+            const verifying = buildTimestamp(options)
             verifyCachedArtifact(artifact, digestPath) else error {
                 return .Err(error)
             }
             publishOutput(artifact, options.output) else error {
                 return .Err(error)
             }
+            reportBuildTime(options, verifying, "verify and restore artifact")
+            explainBuild(options, "artifact cache hit: verified " + key)
             return .Ok(true)
         }
-        Missing: {}
+        Missing: {
+            explainBuild(options, "artifact cache miss: no entry for " + key)
+        }
         _: {
             return failureResult<bool>(.CacheUnavailable, "cache artifact is not a regular file")
         }
@@ -188,6 +195,7 @@ fn buildWithCache(options options, key String) Result<bool, failure> {
         discard fs.RemoveTree(temporary, 32, 4)
         return .Err(error)
     }
+    const publishing = buildTimestamp(options)
     const artifactDigest = digestFile(temporaryArtifact) else error {
         discard fs.RemoveTree(temporary, 32, 4)
         return .Err(error)
@@ -212,5 +220,6 @@ fn buildWithCache(options options, key String) Result<bool, failure> {
     publishOutput(artifact, options.output) else error {
         return .Err(error)
     }
+    reportBuildTime(options, publishing, "publish artifact")
     .Ok(false)
 }

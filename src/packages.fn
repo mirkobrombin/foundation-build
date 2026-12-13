@@ -64,13 +64,15 @@ fn executePackage(args [String]) Result<i32, failure> {
             message = "package requires a subcommand"
         })
     }
-    if args[1] == "update" {
-        const parsed = packageUpdateOptions(args) else error {
+    const prepare = args[1] == "prepare"
+    if prepare || args[1] == "update" {
+        const parsed = packageProjectOptions(args) else error {
             return .Err(error)
         }
         var options = parsed
         options.compiler = installedCompiler(options.compiler)
-        updateProjectLock(options) else error {
+        const result = if prepare { prepareProject(options) } else { updateProjectLock(options) }
+        result else error {
             return .Err(error)
         }
         return .Ok(0)
@@ -101,11 +103,12 @@ fn executePackage(args [String]) Result<i32, failure> {
     .Ok(output.ExitCode)
 }
 
-fn packageUpdateOptions(args [String]) Result<own options, failure> {
+fn packageProjectOptions(args [String]) Result<own options, failure> {
+    const command = "package " + argument(args, 1)
     if len(args) < 3 {
         return failureResult<own options>(
             .InvalidArguments,
-            "package update requires a project"
+            command + " requires a project"
         )
     }
     var result = defaultOptions()
@@ -118,7 +121,7 @@ fn packageUpdateOptions(args [String]) Result<own options, failure> {
         if name != "--compiler" && name != "--registry" {
             return failureResult<own options>(
                 .InvalidArguments,
-                "package update option is invalid: " + name
+                command + " option is invalid: " + name
             )
         }
         const value = requiredOptionValue(
@@ -133,7 +136,7 @@ fn packageUpdateOptions(args [String]) Result<own options, failure> {
             if compilerSeen {
                 return failureResult<own options>(
                     .InvalidArguments,
-                    "package update accepts one --compiler path"
+                    command + " accepts one --compiler path"
                 )
             }
             result.compiler = value
@@ -142,7 +145,7 @@ fn packageUpdateOptions(args [String]) Result<own options, failure> {
             if registrySeen {
                 return failureResult<own options>(
                     .InvalidArguments,
-                    "package update accepts one --registry URL"
+                    command + " accepts one --registry URL"
                 )
             }
             result.registry = value

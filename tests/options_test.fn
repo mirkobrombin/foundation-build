@@ -162,7 +162,7 @@ test "package commands reject an empty compiler override" {
 }
 
 test "package update accepts a registry endpoint" {
-    const parsed = packageUpdateOptions([
+    const parsed = packageProjectOptions([
             "package",
             "update",
             "sample",

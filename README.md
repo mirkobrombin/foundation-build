@@ -177,6 +177,7 @@ Foundation Build exposes the package commands owned by the active compiler:
 
 ```sh
 ./build/foundation package init path/to/project example.project
+./build/foundation package prepare path/to/project
 ./build/foundation package update path/to/project
 ./build/foundation package resolve path/to/project
 ./build/foundation package fetch path/to/project
@@ -187,9 +188,10 @@ Foundation Build exposes the package commands owned by the active compiler:
 ./build/foundation package export path/to/project -o build/package --format rust
 ```
 
-Except for `update`, arguments pass to `foundationc package` without a second manifest parser. The
-update command fills the local registry mirror, then asks the compiler to resolve, fetch, and verify
-the new lock. Use `--compiler path` to select a compiler explicitly.
+`prepare` runs the dependency preparation used by `foundation build`. It fetches and verifies
+the packages selected by an existing lock, or resolves a lock if one is missing. Use `update`
+to select newer compatible versions. Other package commands pass through to `foundationc package`.
+Use `--compiler path` to select a compiler explicitly.
 
 ## Publish with GitHub
 

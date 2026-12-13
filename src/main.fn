@@ -18,7 +18,7 @@ fn usage() String {
         "[--native path] [--native-link name] [--registry URL] " +
         "[--jobs count]\n" +
         "  foundation package <command> [arguments] [--compiler path]\n" +
-        "  foundation package update <project> [--registry URL] [--compiler path]\n" +
+        "  foundation package <prepare|update> <project> [--registry URL] [--compiler path]\n" +
         "  foundation registry <publish|search|versions|info|documentation|download> " +
         "[arguments]\n" +
         "  foundation test [project] [--backend llvm|c] [--native path] " +

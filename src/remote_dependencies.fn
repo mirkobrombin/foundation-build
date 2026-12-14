@@ -463,7 +463,9 @@ fn publishedPackageVersion(
                             Ok(version): {
                                 return failureResult<String>(.RegistryRejected,
                                     "FDN4054: " + requirement.name + " " + version +
-                                    " is present in the registry index but the catalog has not published it yet")
+                                    " is present in the registry index" +
+                                    " but the catalog has not published it yet"
+                                )
                             }
                         }
                     }

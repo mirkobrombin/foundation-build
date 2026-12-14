@@ -60,7 +60,9 @@ fn githubRegistrySnapshotFor(base String, branch String) Result<githubRegistrySn
     const cache = cacheRoot() else error { return .Err(error) }
     const root = path.Join(path.Join(cache, "github-catalog"), repository)
     fs.CreateDirectory(root) else {
-        return failureResult<githubRegistrySnapshot>(.CacheUnavailable, "could not create registry cache")
+        return failureResult<githubRegistrySnapshot>(
+            .CacheUnavailable, "could not create registry cache"
+        )
     }
     const url = "https://github.com/" + repository + ".git"
     const revision = githubRegistryRevision(url, root, branch) else error { return .Err(error) }
@@ -78,7 +80,9 @@ fn githubRegistrySnapshotFor(base String, branch String) Result<githubRegistrySn
                 discard error
                 discard fs.RemoveTree(temporary, 262144, 128)
                 if !githubCatalogPresent(directory) {
-                    return failureResult<githubRegistrySnapshot>(.CacheUnavailable, "could not store GitHub catalog")
+                    return failureResult<githubRegistrySnapshot>(
+                        .CacheUnavailable, "could not store GitHub catalog"
+                    )
                 }
             }
         }
@@ -108,6 +112,14 @@ fn githubPendingVersions(base String, name String) Result<own collections.List<S
     const entries = publicGit(["ls-tree", "-r", "--name-only", text.Copy(index.revision),
             "--", text.Copy(indexPrefix), text.Copy(yankPrefix)], index.directory)
     else error { return .Err(error) }
+    .Ok(githubIndexVersions(entries, indexPrefix, yankPrefix))
+}
+
+fn githubIndexVersions(
+    entries String,
+    indexPrefix String,
+    yankPrefix String
+) own collections.List<String> {
     const listing = "\n" + entries + "\n"
     var versions = collections.NewList<String>()
     var start u64 = 0
@@ -116,18 +128,29 @@ fn githubPendingVersions(base String, name String) Result<own collections.List<S
     while end <= length {
         if end == length || protocolByte(entries, end) == 10 {
             const entry = protocolSlice(entries, start, end)
-            if text.StartsWith(entry, indexPrefix) && text.EndsWith(entry, ".json") {
-                const version = protocolSlice(entry, text.ByteLen(indexPrefix), text.ByteLen(entry) - 5)
-                if githubComponent(version) && !text.Contains(
-                    listing, "\n" + yankPrefix + version + ".txt\n") {
-                    versions.PushFront($version)
-                }
+            match githubIndexVersion(entry, listing, indexPrefix, yankPrefix) {
+                Some(version): { versions.PushFront($version) }
+                None: {}
             }
             start = end + 1
         }
         end += 1
     }
-    .Ok(versions)
+    versions
+}
+
+fn githubIndexVersion(
+    entry String,
+    listing String,
+    indexPrefix String,
+    yankPrefix String
+) Option<String> {
+    if !text.StartsWith(entry, indexPrefix) || !text.EndsWith(entry, ".json") return .None
+    const version = protocolSlice(entry, text.ByteLen(indexPrefix), text.ByteLen(entry) - 5)
+    if !githubComponent(version) || text.Contains(listing, "\n" + yankPrefix + version + ".txt\n") {
+        return .None
+    }
+    .Some(version)
 }
 
 fn githubCatalogPresent(directory String) bool {

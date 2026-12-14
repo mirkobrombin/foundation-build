@@ -180,14 +180,14 @@ test "package update accepts a registry endpoint" {
 
 test "package update accepts offline path refresh" {
     const parsed = packageProjectOptions(["package", "update", "sample", "--offline"])
-        else error {
+    else error {
         fail(error.message)
     }
     expect(parsed.project == "sample")
     expect(parsed.refreshPathsOffline)
     match packageProjectOptions([
-        "package", "update", "sample", "--offline", "--registry", "http://registry.internal"
-    ]) {
+            "package", "update", "sample", "--offline", "--registry", "http://registry.internal"
+        ]) {
         Ok(value): {
             discard value
             fail("expected invalid arguments")

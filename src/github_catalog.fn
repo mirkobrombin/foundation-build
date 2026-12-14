@@ -21,7 +21,7 @@ fn githubComponent(value String) bool {
 
 fn githubRegistryRevision(url String, root String, branch String) Result<String, failure> {
     const remote = publicGit(["ls-remote", text.Copy(url), "refs/heads/" + branch], root)
-        else error { return .Err(error) }
+    else error { return .Err(error) }
     const separator = match text.Find(remote, "\t") {
         None: { return protocolFailure<String>("GitHub registry branch is unavailable") }
         Some(value): value
@@ -39,11 +39,11 @@ fn githubFetchCatalog(
     revision String
 ) Result<void, failure> {
     runPublicGit(["init", "--quiet", "--template="], directory)
-        else error { return .Err(error) }
+    else error { return .Err(error) }
     runPublicGit(["fetch", "--quiet", "--depth=1", text.Copy(url), text.Copy(revision)], directory)
-        else error { return .Err(error) }
+    else error { return .Err(error) }
     const fetched = publicGit(["rev-parse", "FETCH_HEAD"], directory)
-        else error { return .Err(error) }
+    else error { return .Err(error) }
     if fetched != revision {
         return protocolFailure<void>("GitHub catalog did not match the selected revision")
     }
@@ -106,8 +106,8 @@ fn githubPendingVersions(base String, name String) Result<own collections.List<S
     const indexPrefix = "index/" + name + "/"
     const yankPrefix = "yanks/" + name + "/"
     const entries = publicGit(["ls-tree", "-r", "--name-only", text.Copy(index.revision),
-        "--", text.Copy(indexPrefix), text.Copy(yankPrefix)], index.directory)
-        else error { return .Err(error) }
+            "--", text.Copy(indexPrefix), text.Copy(yankPrefix)], index.directory)
+    else error { return .Err(error) }
     const listing = "\n" + entries + "\n"
     var versions = collections.NewList<String>()
     var start u64 = 0

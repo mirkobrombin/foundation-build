@@ -5,3 +5,5 @@ language 1
 fcs standard
 source src
 test_source tests
+native_source native/core_trace.c target hosted
+foreign c core-trace-native 0.1.0 path native abi c/v1

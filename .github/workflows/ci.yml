@@ -45,6 +45,7 @@ jobs:
         run: |
           mkdir -p build
           foundationc build . -o build/foundation
+          python3 tests/core_trace_test.py build/foundation
           build/foundation build examples/hello -o build/hello \
             --compiler "$(command -v foundationc)"
           test "$(build/hello)" = "built by Foundation"

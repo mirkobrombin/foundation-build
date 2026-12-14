@@ -1,3 +1,4 @@
 format foundation.lock/v1
 root foundation.build 0.1.0
 target linux
+foreign c core-trace-native 0.1.0 path native abi c/v1 sha256:0bc027b02ff35c773270a84b144638c6a2da0a6def8183ce76c12a801547319d

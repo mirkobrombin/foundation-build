@@ -20,6 +20,7 @@ fn usage() String {
         "  foundation package <command> [arguments] [--compiler path]\n" +
         "  foundation package prepare <project> [--registry URL] [--compiler path]\n" +
         "  foundation package update <project> [--registry URL | --offline] [--compiler path]\n" +
+        "  foundation core-trace <core> <executable>\n" +
         "  foundation registry <publish|search|versions|info|documentation|download> " +
         "[arguments]\n" +
         "  foundation test [project] [--backend llvm|c] [--native path] " +
@@ -136,6 +137,13 @@ fn execute(options options) Result<String, failure> {
 }
 
 fn main(args [String]) i32 {
+    if len(args) > 0 && args[0] == "core-trace" {
+        if len(args) != 3 {
+            discard io.WriteStderrText("usage: foundation core-trace <core> <executable>\n")
+            return 2
+        }
+        return traceCore(args[1], args[2])
+    }
     if len(args) > 0 && args[0] == "registry" {
         const result = executeRegistry(args) else error {
             printFailure(error)

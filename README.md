@@ -171,6 +171,12 @@ graph before invoking the matching compiler operation. Compiler output and diagn
 through unchanged. `check` accepts executable and library packages, including library members of a
 workspace.
 
+## Core traces
+
+Run `foundation core-trace <core> <executable>` on Linux to read Foundation stack frames saved
+in an x86-64 or AArch64 core. Use the executable that produced the core. The command can read
+the frames from a stripped executable and prints the recovered chain for each thread.
+
 ## Packages
 
 Foundation Build exposes the package commands owned by the active compiler:

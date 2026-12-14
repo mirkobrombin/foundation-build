@@ -3,6 +3,7 @@ package foundation.build
 import std.collections
 import std.fs
 import std.io
+import std.path
 import std.process
 import std.text
 
@@ -200,6 +201,15 @@ fn runCompiler(options options, outputPath String) Result<void, failure> {
     }
     var command = opened
     addCompilerBuildArguments(&command, options, outputPath) else error { return .Err(error) }
+    var llvmCache = ""
+    if options.cache && options.backend == "llvm" && text.IsEmpty(options.library) {
+        const root = cacheRoot() else error { return .Err(error) }
+        llvmCache = path.Join(root, "llvm")
+    }
+    command.AddEnvironment("FOUNDATION_LLVM_CACHE=" + llvmCache) else error {
+        discard error
+        return failureResult<void>(.CompilerUnavailable, "could not configure LLVM cache")
+    }
     if options.timings {
         command.AddEnvironment("FOUNDATION_BUILD_TIMINGS=1") else error {
             discard error

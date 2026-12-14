@@ -108,6 +108,10 @@ local mirror without contacting the registry. Update compatible versions explici
 ./build/foundation package update path/to/project --registry http://127.0.0.1:8080
 ```
 
+On Linux and macOS, LLVM builds can reuse machine code for unchanged source modules as well.
+Foundation stores the native objects under `llvm` in the build cache when the selected Clang and
+LLD support ThinLTO. `--no-cache` disables both forms of caching.
+
 ## Workspaces
 
 A `foundation.workspace` file names the projects that belong to one build:

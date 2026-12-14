@@ -142,7 +142,9 @@ fn main(args [String]) i32 {
             discard io.WriteStderrText("usage: foundation core-trace <core> <executable>\n")
             return 2
         }
-        return traceCore(args[1], args[2])
+        var corePath = text.Copy(args[1])
+        var executablePath = text.Copy(args[2])
+        return traceCore(&corePath, &executablePath)
     }
     if len(args) > 0 && args[0] == "registry" {
         const result = executeRegistry(args) else error {

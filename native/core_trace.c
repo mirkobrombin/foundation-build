@@ -299,7 +299,9 @@ static bool read_thread_note(uint32_t type, const unsigned char *data, size_t si
     return true;
 }
 
-int32_t foundation_build_core_trace(fdn_string core_path, fdn_string binary_path) {
+int32_t foundation_build_core_trace(fdn_string *core_name, fdn_string *executable) {
+    const fdn_string core_path = *core_name;
+    const fdn_string binary_path = *executable;
     elf_image core = {0}, binary = {0};
     trace_reader reader = {&core, &binary, NULL, 0};
     int32_t result = 1;
@@ -333,7 +335,7 @@ finish:
 }
 
 #else
-int32_t foundation_build_core_trace(fdn_string core_path, fdn_string binary_path) {
+int32_t foundation_build_core_trace(fdn_string *core_path, fdn_string *binary_path) {
     (void)core_path;
     (void)binary_path;
     fputs("foundation: core-trace requires Linux\n", stderr);

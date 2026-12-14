@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory(prefix="foundation-core-trace-") as directory:
     for machine in (62, 183):
         core, executable = make_fixture(Path(directory), machine)
         traced = subprocess.run([foundation, "core-trace", core, executable], text=True, capture_output=True)
-        assert traced.returncode == 0, traced.stderr
+        assert traced.returncode == 0, (traced.returncode, traced.stdout, traced.stderr)
         assert traced.stdout == expected, traced.stdout
     core.write_bytes(b"truncated")
     rejected = subprocess.run([foundation, "core-trace", core, executable], text=True, capture_output=True)

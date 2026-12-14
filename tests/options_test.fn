@@ -178,6 +178,24 @@ test "package update accepts a registry endpoint" {
     expect(parsed.compiler == "/sdk/foundationc")
 }
 
+test "package update accepts offline path refresh" {
+    const parsed = packageProjectOptions(["package", "update", "sample", "--offline"])
+        else error {
+        fail(error.message)
+    }
+    expect(parsed.project == "sample")
+    expect(parsed.refreshPathsOffline)
+    match packageProjectOptions([
+        "package", "update", "sample", "--offline", "--registry", "http://registry.internal"
+    ]) {
+        Ok(value): {
+            discard value
+            fail("expected invalid arguments")
+        }
+        Err(error): expect(error.message == "package update --offline does not accept --registry")
+    }
+}
+
 test "unknown options are rejected" {
     match parseOptions(["build", "--unknown"]) {
         Ok(value): {

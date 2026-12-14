@@ -18,6 +18,7 @@ struct options {
     output String
     compiler String
     registry String
+    refreshPathsOffline bool = false
     backend String
     cache bool
     explain bool = false

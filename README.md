@@ -178,6 +178,7 @@ Foundation Build exposes the package commands owned by the active compiler:
 ```sh
 ./build/foundation package init path/to/project example.project
 ./build/foundation package prepare path/to/project
+./build/foundation package update path/to/project --offline
 ./build/foundation package update path/to/project
 ./build/foundation package resolve path/to/project
 ./build/foundation package fetch path/to/project

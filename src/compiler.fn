@@ -390,6 +390,9 @@ fn prepareProject(options options) Result<void, failure> {
 }
 
 fn updateProjectLock(options options) Result<void, failure> {
+    if options.refreshPathsOffline {
+        return runPackageCommand(options, "refresh-paths", .None)
+    }
     const requirements = compilerRemoteRequirements(options, options.project) else error {
         return .Err(error)
     }

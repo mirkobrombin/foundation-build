@@ -347,10 +347,30 @@ fn selectRemoteVersion(
     $releases own collections.List<registryRelease>
 ) Result<String, failure> {
     var values = releases
+    var versions = collections.NewList<String>()
+    while !values.IsEmpty() {
+        const release = match values.PopFront() {
+            None: panic("registry release list invariant failed")
+            Some(value): value
+        }
+        if release.name != requirement.name {
+            return protocolFailure<String>("registry returned the wrong package name")
+        }
+        versions.PushFront($text.Copy(release.version))
+    }
+    selectPackageVersion(options, requirement, $versions)
+}
+
+fn selectPackageVersion(
+    options options,
+    requirement remoteRequirement,
+    $releases own collections.List<String>
+) Result<String, failure> {
+    var values = releases
     if values.IsEmpty() {
         return failureResult<String>(
             .RegistryRejected,
-            "registry has no versions for " + requirement.name
+            "FDN4054: registry has no versions for " + requirement.name
         )
     }
     const opened = process.Open(
@@ -377,15 +397,11 @@ fn selectRemoteVersion(
         return protocolFailure<String>("could not prepare package version selection")
     }
     while !values.IsEmpty() {
-        const selected = values.PopFront()
-        const release = match selected {
-            None: panic("registry release list invariant failed")
+        const version = match values.PopFront() {
+            None: panic("registry version list invariant failed")
             Some(value): value
         }
-        if release.name != requirement.name {
-            return protocolFailure<String>("registry returned the wrong package name")
-        }
-        command.AddArgument(release.version) else error {
+        command.AddArgument(version) else error {
             discard error
             return protocolFailure<String>("could not prepare package version selection")
         }
@@ -424,6 +440,38 @@ fn packageVersions(
         return .Err(error)
     }
     decodeRegistryReleases(source)
+}
+
+fn publishedPackageVersion(
+    options options,
+    base String,
+    requirement remoteRequirement
+) Result<String, failure> {
+    const selected = match packageVersions(base, requirement.name) {
+        Ok(releases): selectRemoteVersion(options, requirement, $releases)
+        Err(error): .Err(error)
+    }
+    match selected {
+        Ok(version): .Ok(version)
+        Err(error): {
+            if githubRegistry(base) {
+                match githubPendingVersions(base, requirement.name) {
+                    Err(unavailable): { discard unavailable }
+                    Ok(versions): {
+                        match selectPackageVersion(options, requirement, $versions) {
+                            Err(unmatched): { discard unmatched }
+                            Ok(version): {
+                                return failureResult<String>(.RegistryRejected,
+                                    "FDN4054: " + requirement.name + " " + version +
+                                    " is present in the registry index but the catalog has not published it yet")
+                            }
+                        }
+                    }
+                }
+            }
+            .Err(error)
+        }
+    }
 }
 
 fn cachedRegistryPackage(
@@ -643,10 +691,7 @@ fn stageActivePackages(
                 "registry identity is not configured: " + requirement.registry
             )
         }
-        const releases = packageVersions(base, requirement.name) else error {
-            return .Err(error)
-        }
-        const version = selectRemoteVersion(options, requirement, $releases) else error {
+        const version = publishedPackageVersion(options, base, requirement) else error {
             return .Err(error)
         }
         const key = requirement.name + "@" + version
